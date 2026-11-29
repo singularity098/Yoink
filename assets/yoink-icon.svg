@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <!-- A horseshoe magnet pulling a cube-shaped carton up its field lines, in the
-       Iris theme. Inside the app these colours are swapped for the theme's
-       (src/icons.rs, `logo_svg`): #7278fe, #c688d6 and #a85eea are the
-       theme's paint a, b and c; the rest are mixed from them there
+  <!-- A bevelled horseshoe magnet pulling a cube-shaped carton up its field
+       lines, in the Iris theme. Inside the app these colours are swapped for
+       the theme's (src/icons.rs, `logo_svg`): #7278fe, #c688d6 and #a85eea are
+       the theme's paint a, b and c; the rest are mixed from them there
        (#18183c and #0b0c18 the tile, #eaebff the poles, #baa6f0 the field
        lines and carton, #372a66 and #1c163b the carton's fill). Keep them
-       distinct, and write any other colour in three-digit form. -->
+       distinct, and write any other colour in three-digit form (shading is
+       white or black at some opacity). -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#18183c"/>
@@ -20,25 +21,48 @@
       <stop offset=".5" stop-color="#a85eea"/>
       <stop offset="1" stop-color="#7278fe"/>
     </linearGradient>
-    <linearGradient id="carton" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#372a66"/>
-      <stop offset="1" stop-color="#1c163b"/>
+    <linearGradient id="pole" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset=".45" stop-color="#eaebff"/>
+      <stop offset="1" stop-color="#baa6f0"/>
     </linearGradient>
+    <clipPath id="clip"><rect x="8" y="8" width="240" height="240" rx="56"/></clipPath>
   </defs>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#glow)"/>
-  <path d="M78 122 V102 A50 50 0 0 1 178 102 V122" fill="none" stroke="url(#magnet)" stroke-width="32"/>
-  <path d="M78 122 V146 M178 122 V146" stroke="#eaebff" stroke-width="32"/>
-  <path d="M84 68 A44 44 0 0 1 120 52" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".35"/>
-  <g fill="none" stroke="#baa6f0" stroke-width="3" stroke-dasharray="5 6" stroke-linecap="round" opacity=".6">
-    <path d="M92 160 Q128 178 164 160"/>
-    <path d="M84 167 Q128 196 172 167"/>
+  <g clip-path="url(#clip)">
+    <ellipse cx="128" cy="240" rx="90" ry="26" fill="#7278fe" opacity=".16"/>
+    <path d="M52 51 Q52 58 59 58 Q52 58 52 65 Q52 58 45 58 Q52 58 52 51Z" fill="#fff" opacity=".8"/>
+    <path d="M206 69 Q206 74 211 74 Q206 74 206 79 Q206 74 201 74 Q206 74 206 69Z" fill="#fff" opacity=".6"/>
+    <path d="M196 190 Q196 196 202 196 Q196 196 196 202 Q196 196 190 196 Q196 196 196 190Z" fill="#eaebff" opacity=".7"/>
+    <circle cx="70" cy="186" r="2" fill="#eaebff" opacity=".6"/>
+    <circle cx="188" cy="168" r="2.2" fill="#fff" opacity=".5"/>
+    <circle cx="214" cy="120" r="1.6" fill="#fff" opacity=".5"/>
   </g>
-  <g transform="translate(128 204) rotate(6) scale(1.2) translate(-128 -204)" stroke="#baa6f0" stroke-width="4" stroke-linejoin="round">
-    <path d="M128 176 L158 190 L128 204 L98 190 Z" fill="#372a66"/>
-    <path d="M128 176 L158 190 L128 204 L98 190 Z" fill="#baa6f0" fill-opacity=".25"/>
+  <!-- the magnet: dark rim, gradient body, inner shadow, outer and top highlights -->
+  <path d="M78 122 V102 A50 50 0 0 1 178 102 V122" fill="none" stroke="#1c163b" stroke-width="35"/>
+  <path d="M78 122 V102 A50 50 0 0 1 178 102 V122" fill="none" stroke="url(#magnet)" stroke-width="31"/>
+  <path d="M72 118 V102 A56 56 0 0 1 184 102 V118" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="3"/>
+  <path d="M88 122 V102 A40 40 0 0 1 168 102 V122" fill="none" stroke="#000" stroke-opacity=".28" stroke-width="3"/>
+  <path d="M84 70 A44 44 0 0 1 122 53" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".5"/>
+  <!-- the poles, with a seam at the top and a shaded foot -->
+  <rect x="62" y="122" width="32" height="25" fill="url(#pole)"/>
+  <rect x="162" y="122" width="32" height="25" fill="url(#pole)"/>
+  <path d="M62 124 H94 M162 124 H194" stroke="#000" stroke-opacity=".28" stroke-width="4"/>
+  <path d="M62 144.500 H94 M162 144.500 H194" stroke="#000" stroke-opacity=".2" stroke-width="5"/>
+  <g fill="none" stroke="#baa6f0" stroke-width="3" stroke-dasharray="5 6" stroke-linecap="round" opacity=".6">
+    <path d="M92 158 Q128 176 164 158"/>
+    <path d="M84 165 Q128 193 172 165"/>
+    <path d="M76 172 Q128 210 180 172"/>
+  </g>
+  <g transform="rotate(6 128 206)" stroke="#baa6f0" stroke-width="3.500" stroke-linejoin="round">
     <path d="M98 190 L128 204 V236 L98 222 Z" fill="#1c163b"/>
     <path d="M158 190 L128 204 V236 L158 222 Z" fill="#372a66"/>
+    <path d="M158 190 L128 204 V236 L158 222 Z" fill="#baa6f0" fill-opacity=".12" stroke="none"/>
+    <path d="M128 176 L158 190 L128 204 L98 190 Z" fill="#372a66"/>
+    <path d="M128 176 L158 190 L128 204 L98 190 Z" fill="#baa6f0" fill-opacity=".25" stroke="none"/>
+    <path d="M98 190 L128 176 L158 190" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.500"/>
   </g>
+  <path d="M122 150 L128 144 L134 150" fill="none" stroke="#fff" stroke-width="2.500" stroke-linecap="round" opacity=".5"/>
   <rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="2"/>
 </svg>
