@@ -1,0 +1,182 @@
+[
+ {
+  "id": "01",
+  "title": "Iris Refined",
+  "blurb": "Today's icon, finished: beveled magnet, banded poles, taped carton and drifting sparks.",
+  "file": "01-iris-refined.svg"
+ },
+ {
+  "id": "02",
+  "title": "Ember Forge",
+  "blurb": "Forged-iron magnet over a furnace glow, with sparks and a cube-shaped ingot.",
+  "file": "02-ember-forge.svg"
+ },
+ {
+  "id": "03",
+  "title": "Abyss Sonar",
+  "blurb": "Cyan magnet pinging concentric sonar rings through deep water, bubbles rising past.",
+  "file": "03-abyss-sonar.svg"
+ },
+ {
+  "id": "04",
+  "title": "Phosphor CRT",
+  "blurb": "Green-screen terminal: blueprint grid, scanlines and tube vignette, matching the Phosphor theme.",
+  "file": "04-phosphor-crt.svg"
+ },
+ {
+  "id": "05",
+  "title": "Synthwave Sunset",
+  "blurb": "Striped retro sun and a perspective grid floor; the magnet hovers over the horizon.",
+  "file": "05-synthwave-sunset.svg"
+ },
+ {
+  "id": "06",
+  "title": "Gold Leaf",
+  "blurb": "Art-deco gilding: engraved double border, sunburst rays and a gold magnet.",
+  "file": "06-gold-leaf.svg"
+ },
+ {
+  "id": "07",
+  "title": "Aurora Ribbons",
+  "blurb": "Northern-lights ribbons drifting across the night; green-to-violet magnet.",
+  "file": "07-aurora-ribbons.svg"
+ },
+ {
+  "id": "08",
+  "title": "Blood Moon",
+  "blurb": "A crimson moon rising behind the magnet; cratered, ominous, very dark.",
+  "file": "08-blood-moon.svg"
+ },
+ {
+  "id": "09",
+  "title": "Glacier Facets",
+  "blurb": "Cut-ice geometry in the background, silver-white magnet, frosty highlights.",
+  "file": "09-glacier-facets.svg"
+ },
+ {
+  "id": "10",
+  "title": "Bar Magnet",
+  "blurb": "A classic N/S bar magnet on the diagonal, fishing a carton out of the dark.",
+  "file": "10-bar-magnet.svg"
+ },
+ {
+  "id": "11",
+  "title": "Ring Magnet",
+  "blurb": "A toroidal ring magnet seen from above; the carton rises straight up through its field.",
+  "file": "11-ring-magnet.svg"
+ },
+ {
+  "id": "12",
+  "title": "Open Carton",
+  "blurb": "The carton is open and glowing: the magnet is pulling something out of it.",
+  "file": "12-open-carton.svg"
+ },
+ {
+  "id": "13",
+  "title": "Tractor Beam",
+  "blurb": "A sci-fi tractor beam: the magnet projects a cone of scanning rings and lifts the carton.",
+  "file": "13-tractor-beam.svg"
+ },
+ {
+  "id": "14",
+  "title": "Hex Cell",
+  "blurb": "Honeycomb mesh with a hex containment frame; acid yellow-green magnet.",
+  "file": "14-hex-cell.svg"
+ },
+ {
+  "id": "15",
+  "title": "Circuit Trace",
+  "blurb": "PCB traces and solder pads run into the edges: Yoink as hardware.",
+  "file": "15-circuit-trace.svg"
+ },
+ {
+  "id": "16",
+  "title": "Iso Platform",
+  "blurb": "The magnet standing on an isometric carton-slab, like a game piece on a board.",
+  "file": "16-iso-platform.svg"
+ },
+ {
+  "id": "17",
+  "title": "Pull Arrow",
+  "blurb": "An unmistakable \"pull up\" arrow through the magnet's gap, in synthwave pink and cyan.",
+  "file": "17-pull-arrow.svg"
+ },
+ {
+  "id": "18",
+  "title": "Neon Outline",
+  "blurb": "Pure line-art neon: hollow magnet and wireframe carton with a blurred tube glow.",
+  "file": "18-neon-outline.svg"
+ },
+ {
+  "id": "19",
+  "title": "Poster",
+  "blurb": "Flat travel-poster style: bold vermilion magnet over a big sun and a deep-navy horizon.",
+  "file": "19-poster.svg"
+ },
+ {
+  "id": "20",
+  "title": "Deep Orbit",
+  "blurb": "Magnet as a space station: orbit rings, a ringed planet and a star field.",
+  "file": "20-deep-orbit.svg"
+ },
+ {
+  "id": "21",
+  "title": "Frosted Glass",
+  "blurb": "Glassmorphism: translucent magnet and carton floating over blurred colour orbs.",
+  "file": "21-frosted-glass.svg"
+ },
+ {
+  "id": "22",
+  "title": "Blueprint",
+  "blurb": "A technical drawing: dimension lines, centre-line, drafting grid and a part number.",
+  "file": "22-blueprint.svg"
+ },
+ {
+  "id": "23",
+  "title": "Stack",
+  "blurb": "A pile of cartons with the top one being plucked: Yoink as a package manager.",
+  "file": "23-stack.svg"
+ },
+ {
+  "id": "24",
+  "title": "Y Monogram",
+  "blurb": "The magnet's arms become the Y of Yoink, funnelling down to the carton.",
+  "file": "24-y-monogram.svg"
+ },
+ {
+  "id": "25",
+  "title": "Pixel Pull",
+  "blurb": "An 8-bit sprite version: chunky magnet pixels grabbing a pixel carton.",
+  "file": "25-pixel-pull.svg"
+ },
+ {
+  "id": "26",
+  "title": "Neon Sign",
+  "blurb": "A glowing tube sign on a brick wall: hot-pink magnet, cyan carton, white-hot cores.",
+  "file": "26-neon-sign.svg"
+ },
+ {
+  "id": "27",
+  "title": "Radar Sweep",
+  "blurb": "A sweeping radar with range rings and blips; the magnet locks on a target.",
+  "file": "27-radar-sweep.svg"
+ },
+ {
+  "id": "28",
+  "title": "N / S Split",
+  "blurb": "Two-tone polarity: red north, cyan south, a diagonal seam through the whole tile.",
+  "file": "28-n-s-split.svg"
+ },
+ {
+  "id": "29",
+  "title": "Chrome Gold",
+  "blurb": "Skeuomorphic polish: gold chrome with a hard horizon reflection and a glass sheen on the tile.",
+  "file": "29-chrome-gold.svg"
+ },
+ {
+  "id": "30",
+  "title": "Negative Space",
+  "blurb": "Minimal and bold: the magnet and carton are cut out of a silver tile, so the dark shows through.",
+  "file": "30-negative-space.svg"
+ }
+]
