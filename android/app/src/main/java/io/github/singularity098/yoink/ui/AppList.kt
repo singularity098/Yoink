@@ -104,8 +104,8 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val (text, color) = summary(model)
-                Box(Modifier.weight(1f, fill = false)) { SummaryPill(text, color) }
-                Spacer1()
+                // Takes all the free width (the pill inside keeps its own size), so the text isn't cut.
+                Box(Modifier.weight(1f)) { SummaryPill(text, color) }
                 if (updates.size > 1) BigButton(
                     "Update all", primary = true, enabled = !model.planning,
                     onClick = { model.prepare(updates.map { it.id }) },
