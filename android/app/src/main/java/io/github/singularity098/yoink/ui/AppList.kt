@@ -323,7 +323,7 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
             Dim(app.error, color = Palette.danger, modifier = Modifier.padding(end = 8.dp))
         } else if (note.isNotEmpty() && busy == null && status != Status.UpToDate) {
             Spacer(Modifier.height(8.dp))
-            Dim(note, modifier = Modifier.padding(end = 8.dp))
+            Dim(note, color = if (noteStandsOut(note)) Palette.warn else null, modifier = Modifier.padding(end = 8.dp))
         }
     }
 }

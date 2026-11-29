@@ -12,6 +12,8 @@ export struct DepRow {
     // 0..1 while downloading; below 0 when not.
     progress: float,
     note: string,
+    // The note says a newer build is on its way: shown highlighted.
+    note-stands-out: bool,
 }
 
 export struct AppRow {

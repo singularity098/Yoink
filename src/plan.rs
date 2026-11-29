@@ -426,7 +426,11 @@ pub fn build(
         verified: staged.verified,
     }];
     if !remote.note.is_empty() {
-        actions.push(Action::Note(remote.note.clone()));
+        if crate::forge::note_stands_out(&remote.note) {
+            actions.push(Action::Warn(remote.note.clone()));
+        } else {
+            actions.push(Action::Note(remote.note.clone()));
+        }
     }
     let mut new_files: Vec<PathBuf> = Vec::new();
     let mut exe: Option<PathBuf> = None;

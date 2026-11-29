@@ -106,7 +106,7 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                 e.offer?.let { offer ->
                     SectionTitle("Files in ${offer.version}")
                     if (offer.note.isNotEmpty()) {
-                        Dim(offer.note)
+                        Dim(offer.note, color = if (noteStandsOut(offer.note)) Palette.warn else null)
                         Spacer(Modifier.height(8.dp))
                     }
                     Panel(padding = PaddingValues(vertical = 4.dp)) {

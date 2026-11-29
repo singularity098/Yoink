@@ -236,6 +236,9 @@ fun Meter(fraction: Float?, modifier: Modifier = Modifier) {
     }
 }
 
+/** Whether a note says a newer build is on its way: shown highlighted, so it is not missed. */
+fun noteStandsOut(note: String) = note.contains("newer build")
+
 @Composable
 fun Dim(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, color: Color? = null) {
     Text(

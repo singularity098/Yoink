@@ -512,6 +512,7 @@ impl App {
             tone,
             progress: st.progress.unwrap_or(-1.0),
             note: st.remote.as_ref().map(|r| r.note.clone()).unwrap_or_default().into(),
+            note_stands_out: st.remote.as_ref().is_some_and(|r| crate::forge::note_stands_out(&r.note)),
         }
     }
 
@@ -1789,6 +1790,7 @@ impl App {
                 e.set_cands(ModelRc::default());
                 e.set_offer_version("".into());
                 e.set_offer_note("".into());
+                e.set_offer_note_stands_out(false);
                 e.set_cand(-1);
             }
             Some(Err(err)) => {
@@ -1796,6 +1798,7 @@ impl App {
                 e.set_cands(ModelRc::default());
                 e.set_offer_version("".into());
                 e.set_offer_note(err.clone().into());
+                e.set_offer_note_stands_out(false);
                 e.set_cand(-1);
             }
             Some(Ok(o)) => {
@@ -1813,6 +1816,7 @@ impl App {
                 e.set_cands(ModelRc::new(VecModel::from(cands)));
                 e.set_offer_version(o.version.clone().into());
                 e.set_offer_note(o.note.clone().into());
+                e.set_offer_note_stands_out(crate::forge::note_stands_out(&o.note));
                 let sel = o
                     .files
                     .iter()

@@ -36,6 +36,7 @@ export global Editor {
     in property <int> cand: -1;
     in property <string> offer-version;
     in property <string> offer-note;
+    in property <bool> offer-note-stands-out;
     in property <bool> offer-loading;
     in-out property <string> pattern;
     in-out property <int> kind; // 0 AppImage, 1 Binary, 2 Plugin, 3 APK
@@ -420,7 +421,7 @@ export component EditorDialog inherits Rectangle {
                         }
                         if Editor.cands.length > 0 && Editor.offer-note != "": Text {
                             text: Editor.offer-note;
-                            color: Theme.text-faint;
+                            color: Editor.offer-note-stands-out ? Theme.warn : Theme.text-faint;
                             font-size: Theme.font-small;
                             wrap: word-wrap;
                         }

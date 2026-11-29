@@ -34,6 +34,12 @@ pub struct Remote {
     pub published: String,
 }
 
+/// Whether a note says a newer build is on its way: shown highlighted, so it
+/// is not missed.
+pub fn note_stands_out(note: &str) -> bool {
+    note.contains("newer build")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChecksumSource {
     pub url: String,

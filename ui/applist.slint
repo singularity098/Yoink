@@ -197,7 +197,7 @@ component DepLine inherits Rectangle {
         }
         if root.dep.note != "": Text {
             text: root.dep.note;
-            color: Theme.text-faint;
+            color: root.dep.note-stands-out ? Theme.warn : Theme.text-faint;
             font-size: Theme.font-small - 1px;
             font-weight: Theme.regular;
             wrap: word-wrap;
