@@ -108,6 +108,11 @@ pub enum Kind {
 impl Kind {
     pub const ALL: [Kind; 4] = [Kind::AppImage, Kind::Binary, Kind::Plugin, Kind::Apk];
 
+    /// Whether a .desktop file can be written for it (and is, by default).
+    pub fn has_desktop_entry(self) -> bool {
+        matches!(self, Kind::AppImage | Kind::Binary)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Kind::AppImage => "AppImage",
@@ -196,7 +201,7 @@ impl Deployment {
             vst2: Vec::new(),
             formats: Formats::default(),
             install_name: String::new(),
-            desktop: matches!(kind, Kind::AppImage),
+            desktop: kind.has_desktop_entry(),
             installed: None,
         }
     }

@@ -147,6 +147,7 @@ fn binary_prefix_layout() {
             h.join("bin/tool"),
             h.join("lib/libtool.so"),
             h.join("share/tool/data.txt"),
+            h.join("applications/tool.desktop"),
         ]
     );
     assert!(t

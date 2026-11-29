@@ -1931,7 +1931,7 @@ impl App {
         let kind = detect::guess_kind(&f.name);
         let d = &mut ed.app.deployments[ed.selected];
         if d.kind != kind {
-            d.desktop = kind == Kind::AppImage;
+            d.desktop = kind.has_desktop_entry();
         }
         d.kind = kind;
         d.pattern = pat;
@@ -1945,7 +1945,7 @@ impl App {
         let Some(d) = ed.app.deployments.get_mut(ed.selected) else { return };
         let kind = Kind::ALL[k.min(3)];
         if d.kind != kind {
-            d.desktop = kind == Kind::AppImage;
+            d.desktop = kind.has_desktop_entry();
             d.inner.clear();
         }
         d.kind = kind;
