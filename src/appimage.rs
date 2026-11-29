@@ -1,5 +1,5 @@
 //! Reading inside an AppImage (its squashfs image) without running it: the
-//! desktop entry at its root and its icon.
+//! desktop entry at its root, its icon, and the file types it defines.
 
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,9 @@ pub struct AppImageInfo {
     pub desktop: Option<(String, String)>,
     /// The icon's bytes and type (png or svg).
     pub icon: Option<(Vec<u8>, &'static str)>,
+    /// The file types it defines (`usr/share/mime/packages`) and their
+    /// icons (`usr/share/icons/hicolor/*/mimetypes`).
+    pub file_types: crate::filetypes::FileTypes,
 }
 
 pub fn read(path: &Path) -> anyhow::Result<AppImageInfo> {
@@ -105,6 +108,35 @@ pub fn read(path: &Path) -> anyhow::Result<AppImageInfo> {
         if try_icon(&p) {
             break;
         }
+    }
+
+    let paths: Vec<PathBuf> = fs.files().map(|n| norm(&n.fullpath)).collect();
+    let ft = &mut info.file_types;
+    for p in &paths {
+        if p.parent() == Some(Path::new("usr/share/mime/packages")) && p.extension().is_some_and(|e| e == "xml") {
+            if let Some(bytes) = read_file(p, 1 << 20).filter(|b| crate::filetypes::is_definition(b)) {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                ft.definitions.push((name, bytes));
+            }
+        }
+    }
+    for icon in ft.icon_names() {
+        let mut found: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+        for p in &paths {
+            let Ok(rel) = p.strip_prefix("usr/share/icons/hicolor") else { continue };
+            let in_mimetypes = rel.parent().and_then(Path::file_name).is_some_and(|n| n == "mimetypes");
+            if !in_mimetypes || p.file_stem().is_none_or(|s| s.to_string_lossy() != icon.as_str()) {
+                continue;
+            }
+            if let Some(bytes) = read_file(p, 4 << 20) {
+                if let Some(dest) = crate::filetypes::icon_dest(&icon, &bytes) {
+                    if !found.iter().any(|(d, _)| *d == dest) {
+                        found.push((dest, bytes));
+                    }
+                }
+            }
+        }
+        ft.icons.extend(crate::filetypes::best_icons(found));
     }
     Ok(info)
 }

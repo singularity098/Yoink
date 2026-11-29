@@ -1178,6 +1178,8 @@ impl App {
                 }
                 results.push((t, placed, r.map_err(|e| chain(&e))));
             }
+            // Tell the desktop about new or removed entries and file types.
+            crate::filetypes::Refresh::of(results.iter().flat_map(|(t, _, _)| t.touched())).run();
             post(move |a| a.applied(results));
         });
     }

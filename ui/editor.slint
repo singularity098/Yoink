@@ -467,7 +467,7 @@ export component EditorDialog inherits Rectangle {
                         }
                         if Editor.kind == 0 || Editor.kind == 1: SettingRow {
                             label: "Desktop entry";
-                            detail: "Write a .desktop file so it shows in your app menu";
+                            detail: "Write a .desktop file so it shows in your app menu, and register the file types it opens";
                             Toggle {
                                 checked: Editor.desktop;
                                 toggled(v) => { Editor.desktop = v; }

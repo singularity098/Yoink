@@ -7,6 +7,7 @@ pub mod archive;
 pub mod config;
 pub mod desktop;
 pub mod detect;
+pub mod filetypes;
 pub mod forge;
 pub mod http;
 mod icons;
@@ -99,12 +100,26 @@ pub fn inspect(path: &std::path::Path) -> anyhow::Result<()> {
             Some((bytes, ext)) => println!("icon: {ext}, {} bytes", bytes.len()),
             None => println!("no icon"),
         }
+        print_file_types(&info.file_types);
     } else if t.is_archive() {
         let dir = std::env::temp_dir().join(format!("yoink-inspect-{}", std::process::id()));
         archive::extract_nested(path, &dir)?;
         let c = detect::scan(&dir);
         println!("{c:#?}");
+        print_file_types(&filetypes::from_package(&dir, &c.mime_definitions, &c.images));
         let _ = std::fs::remove_dir_all(&dir);
     }
     Ok(())
+}
+
+fn print_file_types(ft: &filetypes::FileTypes) {
+    if ft.is_empty() {
+        println!("no file types");
+        return;
+    }
+    let names: Vec<&str> = ft.definitions.iter().map(|(n, _)| n.as_str()).collect();
+    println!("file types ({}): {}", names.join(", "), ft.types().join(", "));
+    for (rel, bytes) in &ft.icons {
+        println!("file type icon: {}, {} bytes", rel.display(), bytes.len());
+    }
 }

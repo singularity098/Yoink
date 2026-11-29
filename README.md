@@ -33,8 +33,22 @@ Android (Kotlin and Jetpack Compose), in
 | **APK** | Saved to your APK folder for syncing to your phone, replacing the previous one. Installing it on the phone is up to you, or to Yoink for Android. |
 
 Archives can be zip, tar (gz, xz, zst, bz2) or 7z. AppImages and binaries
-can also get a `.desktop` entry: the one inside the AppImage, pointed at
-where it was delivered, or one Yoink writes.
+can also get a `.desktop` entry: the one inside the AppImage or package,
+pointed at where it was delivered, or one Yoink writes.
+
+**File types.** With its desktop entry on, an app's file types are
+registered too, so the file manager opens its files in it and shows their
+icons: the shared-mime-info definitions an AppImage or package brings (an
+XML `<mime-info>` file, as in `share/mime/packages`) go to
+`~/.local/share/mime/packages` (below your share folder), each type's icon
+(an image named after the type, `application-x-foo.svg`, or as the
+definition says) to the `hicolor` icon theme there, and the desktop entry
+keeps the `MimeType=` line saying which types the app opens. Once the plan
+is applied, Yoink runs `update-mime-database`, `update-desktop-database`
+and KDE's `kbuildsycoca6` (each if installed), so Dolphin and the file
+dialogs know them at once. A removal takes the types away again. Yoink
+doesn't make an app the default for a type another app already opens:
+choose it with *Open With* or in System Settings → File Associations.
 
 One app can have **several deployments**, for example a plugin and its
 standalone build, or a desktop app and its Android APK, each from Releases

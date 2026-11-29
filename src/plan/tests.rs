@@ -518,3 +518,47 @@ fn yoink_updates_itself_as_a_binary() {
     res.unwrap();
     assert_eq!(std::fs::read(&exe).unwrap(), bin);
 }
+
+#[test]
+fn flat_package_brings_its_entry_and_file_types() {
+    let env = env();
+    let lib = Library::default();
+    let ctx = PlanContext {
+        dirs: &env.dirs,
+        library: &lib,
+    };
+    let (app, dep) = app(Kind::Binary);
+    let xml = br#"<?xml version="1.0"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-tool"><glob pattern="*.tl"/></mime-type>
+</mime-info>
+"#;
+    let s = staged(
+        &env,
+        "Tool-1.0.tar.gz",
+        &[
+            ("Tool-1.0/tool", elf(true), 0o755),
+            ("Tool-1.0/tool.desktop", b"[Desktop Entry]\nType=Application\nName=Tool\nExec=tool %f\nIcon=tool\nMimeType=application/x-tool;\n".to_vec(), 0o644),
+            ("Tool-1.0/tool.xml", xml.to_vec(), 0o644),
+            ("Tool-1.0/mimetypes/application-x-tool.svg", b"<svg/>".to_vec(), 0o644),
+        ],
+    );
+    let t = ready(build(&ctx, &app, &dep, &remote("Tool-1.0.tar.gz", "v1.0"), &s).unwrap());
+    let h = env.root.join("home");
+    for f in [
+        h.join("applications/tool.desktop"),
+        h.join("share/mime/packages/tool.xml"),
+        h.join("share/icons/hicolor/scalable/mimetypes/application-x-tool.svg"),
+    ] {
+        assert!(t.new_files.contains(&f), "{f:?} not in {:?}", t.new_files);
+    }
+    assert!(t.rows().iter().any(|r| r.text.contains("registers 1 file type: application/x-tool")));
+    let (_, r) = apply(&t, &stops(&env));
+    r.unwrap();
+    let entry = std::fs::read_to_string(h.join("applications/tool.desktop")).unwrap();
+    assert!(entry.contains("MimeType=application/x-tool;\n"), "{entry}");
+    assert!(entry.contains(&format!("Exec={} %f\n", h.join("bin/tool").display())), "{entry}");
+    let refresh = crate::filetypes::Refresh::of(t.touched());
+    assert_eq!(refresh.mime, vec![h.join("share/mime")]);
+    assert_eq!(refresh.hicolor, vec![h.join("share/icons/hicolor")]);
+}

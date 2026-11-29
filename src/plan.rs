@@ -100,6 +100,17 @@ pub struct Row {
 }
 
 impl Task {
+    /// Every path its actions write or delete.
+    pub fn touched(&self) -> impl Iterator<Item = &Path> {
+        self.actions.iter().filter_map(|a| match a {
+            Action::Install { dest, .. } | Action::KeepPackage { dest, .. } | Action::Write { dest, .. } => {
+                Some(dest.as_path())
+            }
+            Action::Delete { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+    }
+
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         let versions = match (&self.from, self.removal) {
@@ -525,6 +536,7 @@ pub fn build(
                 }
                 if dep.desktop {
                     desktop_actions(ctx, app, dep, &dest, info.desktop, icon.as_ref(), &mut actions, &mut new_files)?;
+                    filetype_actions(ctx, dep, &info.file_types, &mut actions, &mut new_files)?;
                 }
             }
         }
@@ -639,7 +651,14 @@ pub fn build(
                     if shipped_desktop {
                         actions.push(Action::Note("the package brings its own desktop entry (in share/applications)".into()));
                     } else if let Some(exe) = &main_exe {
-                        desktop_actions(ctx, app, dep, exe, None, None, &mut actions, &mut new_files)?;
+                        // The package's own entry (pointed at where the
+                        // executable went), else one Yoink writes.
+                        let entry = if c.prefix.is_none() { shipped_entry(root, c, exe) } else { None };
+                        desktop_actions(ctx, app, dep, exe, entry, None, &mut actions, &mut new_files)?;
+                    }
+                    if c.prefix.is_none() {
+                        let ft = crate::filetypes::from_package(root, &c.mime_definitions, &c.images);
+                        filetype_actions(ctx, dep, &ft, &mut actions, &mut new_files)?;
                     }
                 }
             }
@@ -903,6 +922,67 @@ fn desktop_actions(
         existing,
     });
     new_files.push(dest);
+    Ok(())
+}
+
+/// The desktop entry a package (not laid out as bin/lib/share) brings for
+/// its executable: the one named after it, else the only one.
+fn shipped_entry(root: &Path, c: &Contents, exe: &Path) -> Option<(String, String)> {
+    let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase());
+    let path = c
+        .desktop_files
+        .iter()
+        .find(|d| stem(d) == stem(exe))
+        .or_else(|| (c.desktop_files.len() == 1).then(|| &c.desktop_files[0]))?;
+    let text = std::fs::read_to_string(root.join(path)).ok()?;
+    crate::desktop::field(&text, "Type")
+        .is_none_or(|t| t == "Application")
+        .then(|| (file_name(path), text))
+}
+
+/// The file types a package defines, and their icons, written below the
+/// share folder for the desktop to find (its databases are rebuilt once the
+/// plan is applied).
+fn filetype_actions(
+    ctx: &PlanContext,
+    dep: &Deployment,
+    ft: &crate::filetypes::FileTypes,
+    actions: &mut Vec<Action>,
+    new_files: &mut Vec<PathBuf>,
+) -> anyhow::Result<()> {
+    use crate::filetypes;
+    if ft.is_empty() {
+        return Ok(());
+    }
+    let share = ctx.dirs.path("share")?;
+    let mut write = |dest: PathBuf, contents: &[u8], what: &'static str| {
+        let existing = ctx.existing(&dest, dep);
+        actions.push(Action::Write {
+            dest: dest.clone(),
+            contents: contents.to_vec(),
+            what,
+            existing,
+        });
+        new_files.push(dest);
+    };
+    for (name, bytes) in &ft.definitions {
+        write(filetypes::definitions_dir(&share).join(sanitize_name(name)), bytes, "file types");
+    }
+    for (rel, bytes) in &ft.icons {
+        write(filetypes::hicolor_dir(&share).join(rel), bytes, "file type icon");
+    }
+    let types = ft.types();
+    actions.push(Action::Note(format!(
+        "registers {} file type{}: {}",
+        types.len(),
+        if types.len() == 1 { "" } else { "s" },
+        types.join(", ")
+    )));
+    if !filetypes::can_register() {
+        actions.push(Action::Warn(
+            "update-mime-database (shared-mime-info) is not installed, so the desktop will not know these file types".into(),
+        ));
+    }
     Ok(())
 }
 

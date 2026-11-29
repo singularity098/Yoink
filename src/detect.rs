@@ -22,6 +22,10 @@ pub struct Contents {
     /// A folder holding bin/ (and maybe lib/, share/): an install prefix.
     pub prefix: Option<PathBuf>,
     pub desktop_files: Vec<PathBuf>,
+    /// File type (shared-mime-info) definitions.
+    pub mime_definitions: Vec<PathBuf>,
+    /// SVG and PNG images: icons, the file types' among them.
+    pub images: Vec<PathBuf>,
 }
 
 fn lower_name(p: &Path) -> String {
@@ -46,6 +50,8 @@ pub fn scan(root: &Path) -> Contents {
         &mut c.clap,
         &mut c.shared_libs,
         &mut c.desktop_files,
+        &mut c.mime_definitions,
+        &mut c.images,
     ] {
         v.sort();
     }
@@ -91,6 +97,16 @@ fn walk(root: &Path, dir: &Path, c: &mut Contents, depth: usize) {
         }
         if name.ends_with(".vst3") {
             c.vst3.push(rel);
+            continue;
+        }
+        if name.ends_with(".xml") {
+            if crate::filetypes::is_definition_file(&path) {
+                c.mime_definitions.push(rel);
+            }
+            continue;
+        }
+        if name.ends_with(".svg") || name.ends_with(".png") {
+            c.images.push(rel);
             continue;
         }
         if name.ends_with(".clap") {
@@ -339,6 +355,13 @@ mod tests {
         std::fs::write(r.join("pkg/Plug.vst3/Contents/x86_64-linux/Plug.so"), &elf_lib).unwrap();
         std::fs::write(r.join("pkg/Plug.clap"), &elf_lib).unwrap();
         std::fs::write(r.join("pkg/PlugVST2.so"), &elf_lib).unwrap();
+        std::fs::write(
+            r.join("pkg/tool.xml"),
+            "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\"/>",
+        )
+        .unwrap();
+        std::fs::write(r.join("pkg/other.xml"), "<config/>").unwrap();
+        std::fs::write(r.join("pkg/tool.svg"), "<svg/>").unwrap();
         let c = scan(r);
         assert_eq!(c.executables, vec![PathBuf::from("pkg/bin/tool")]);
         assert_eq!(c.vst3, vec![PathBuf::from("pkg/Plug.vst3")]);
@@ -347,5 +370,7 @@ mod tests {
         assert_eq!(c.shared_libs, vec![PathBuf::from("pkg/PlugVST2.so")]);
         assert_eq!(c.prefix, Some(PathBuf::from("pkg")));
         assert_eq!(c.desktop_files.len(), 1);
+        assert_eq!(c.mime_definitions, vec![PathBuf::from("pkg/tool.xml")]);
+        assert_eq!(c.images, vec![PathBuf::from("pkg/tool.svg")]);
     }
 }
