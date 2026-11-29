@@ -24,6 +24,8 @@ crossbeam-channel = "0.5"
 regex = "1"
 sha2 = "0.10"
 hex = "0.4"
+# Restoring SIGPIPE for the command line.
+libc = "0.2"
 # HTTPS with rustls (no OpenSSL).
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "json", "gzip"] }
 # The token in the desktop's keyring (Secret Service over D-Bus, in Rust).

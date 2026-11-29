@@ -1,47 +1,60 @@
 //! Yoink on the command line, then the window.
 
-fn main() -> anyhow::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("--version") => {
+    let first = args.first().map(String::as_str);
+    let command = first.filter(|c| yoink::cli::COMMANDS.contains(c));
+    // The window logs what it does; on the command line only what went wrong.
+    let level = if first.is_none() { "info" } else { "warn" };
+    if first.is_some() {
+        // Piped into `head` and the like: end quietly when the reader stops,
+        // as command-line tools do, rather than panic on a broken pipe.
+        // SAFETY: setting a signal's disposition to the default, before any
+        // threads start.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
+    }
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(level)).init();
+    let result = match (first, command) {
+        (_, Some(c)) => yoink::cli::run(c, &args[1..]),
+        (None, _) => yoink::run().map(|_| 0),
+        (Some("--version" | "-V"), _) => {
             println!("yoink {}", yoink::VERSION);
-            Ok(())
+            Ok(0)
         }
-        Some("--help" | "-h") => {
-            println!(
-                "Usage: yoink [--probe OWNER/REPO [releases|pre|actions[:BRANCH]] [PATTERN]]\n       \
-                 yoink --plasma-status | --install-plasma-env | --remove-plasma-env\n\n\
-                 With no arguments, opens the window.\n\
-                 --probe shows what a repository offers and, with a pattern, the build it\n\
-                 would install (no downloads).\n\
-                 --install-plasma-env writes ~/.config/plasma-workspace/env/yoink.sh so KDE\n\
-                 Plasma looks in the desktop entries folder set in Options (from the next\n\
-                 login); --remove-plasma-env deletes it; --plasma-status says where it stands.\n\n\
-                 Environment:\n  YOINK_HOME      keep settings, library and cache below this folder\n  \
-                 YOINK_WAYLAND   1 for native Wayland, 0 for XWayland\n  \
-                 SLINT_BACKEND   e.g. winit-software when no OpenGL is available"
-            );
-            Ok(())
+        (Some("--help" | "-h"), _) => {
+            println!("{}", yoink::cli::USAGE);
+            Ok(0)
         }
-        Some("--plasma-status") => {
+        (Some("--plasma-status"), _) => {
             let dirs = yoink::config::Settings::load().dirs;
             println!("{}", yoink::plasma::state(&dirs).describe());
-            Ok(())
+            Ok(0)
         }
-        Some("--install-plasma-env") => {
+        (Some("--install-plasma-env"), _) => {
             let dirs = yoink::config::Settings::load().dirs;
-            let path = yoink::plasma::install(&dirs)?;
-            println!("Wrote {} (takes effect at the next login)", path.display());
-            Ok(())
+            yoink::plasma::install(&dirs).map(|path| {
+                println!("Wrote {} (takes effect at the next login)", path.display());
+                0
+            })
         }
-        Some("--remove-plasma-env") => {
-            yoink::plasma::remove()?;
+        (Some("--remove-plasma-env"), _) => yoink::plasma::remove().map(|_| {
             println!("Removed the Plasma script (takes effect at the next login)");
-            Ok(())
+            0
+        }),
+        // The older spellings of `probe` and `inspect`.
+        (Some("--probe"), _) => yoink::cli::run("probe", &args[1..]),
+        (Some("--inspect"), _) => yoink::cli::run("inspect", &args[1..]),
+        (Some(other), _) => Err(anyhow::anyhow!("unknown command {other} (see yoink --help)")),
+    };
+    match result {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("yoink: {e:#}");
+            ExitCode::FAILURE
         }
-        Some("--probe") => yoink::probe(&args[1..]),
-        Some("--inspect") if args.len() > 1 => yoink::inspect(std::path::Path::new(&args[1])),
-        _ => yoink::run(),
     }
 }

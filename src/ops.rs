@@ -1,0 +1,416 @@
+//! What the window and the command line share: preparing an update,
+//! recording what an applied plan put in place, picking a file from what a
+//! channel offers, icons, and the marks that keep the two from writing the
+//! library at the same time. Nothing here knows about the window.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use crate::config::{self, data_dir, Dirs, DIR_INFO};
+use crate::detect;
+use crate::forge::{self, Forge, Offer, Remote};
+use crate::library::{App, Channel, Deployment, IconSource, Installed, Kind, Library};
+use crate::pattern;
+use crate::plan::{self, Pick, PlanContext, Prep, Task};
+
+/// The folders a removal never prunes above: the deployment folders and the
+/// home folder.
+pub fn stop_dirs(dirs: &Dirs) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = DIR_INFO.iter().filter_map(|d| dirs.path(d.0).ok()).collect();
+    if let Some(h) = std::env::var_os("HOME") {
+        v.push(PathBuf::from(h));
+    }
+    v
+}
+
+/// Where preparing a deployment has got to.
+pub enum Step {
+    Checking,
+    /// Bytes so far, of the total (the size GitHub gave when the server
+    /// does not say).
+    Downloading(u64, u64),
+    LookingInside,
+}
+
+/// Resolves (unless `remote` is known already), downloads, checks and
+/// unpacks one deployment's build and works out its plan.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare(
+    forge: &dyn Forge,
+    ctx: &PlanContext,
+    app: &App,
+    dep: &Deployment,
+    remote: Option<Remote>,
+    force: bool,
+    allow_failed: bool,
+    cancel: &AtomicBool,
+    step: &mut dyn FnMut(Step),
+) -> anyhow::Result<Prep> {
+    step(Step::Checking);
+    let remote = match remote {
+        Some(r) => r,
+        None => forge.resolve(&dep.channel, &dep.pattern, allow_failed)?,
+    };
+    if !force && dep.installed.as_ref().is_some_and(|i| i.key == remote.key) {
+        return Ok(Prep::UpToDate);
+    }
+    let size = remote.size;
+    let staged = plan::stage(forge, &remote, cancel, &mut |done, total| {
+        step(Step::Downloading(done, total.unwrap_or(size).max(1)))
+    })?;
+    step(Step::LookingInside);
+    plan::build(ctx, app, dep, &remote, &staged)
+}
+
+/// What recording an applied task found.
+#[derive(Default)]
+pub struct Recorded {
+    pub ok: bool,
+    /// The app's icon changed (the package brought one).
+    pub icon_changed: bool,
+    /// Yoink itself was updated: the executable a restart runs.
+    pub yoink_exe: Option<PathBuf>,
+}
+
+/// Records in the library what an applied (or failed) task put in place or
+/// removed. A removal of a whole app leaves the app itself in the library:
+/// the caller drops it once everything went well.
+pub fn record(library: &mut Library, task: &Task, placed: Vec<PathBuf>, result: &Result<(), String>) -> Recorded {
+    let mut out = Recorded::default();
+    let Some(app) = library.app_mut(&task.app_id) else { return out };
+    if task.removal {
+        if result.is_ok() {
+            for d in &mut app.deployments {
+                if task.dep_id.is_empty() || d.id == task.dep_id {
+                    d.installed = None;
+                }
+            }
+            out.ok = true;
+        }
+        return out;
+    }
+    let is_yoink = app.is_yoink();
+    let Some(dep) = app.deployments.iter_mut().find(|d| d.id == task.dep_id) else {
+        return out;
+    };
+    if result.is_err() {
+        // Keep track of what was put in place, so it is cleaned up by the
+        // next update or a removal.
+        if let Some(inst) = &mut dep.installed {
+            for p in placed {
+                if !inst.files.contains(&p) {
+                    inst.files.push(p);
+                }
+            }
+        } else if !placed.is_empty() {
+            dep.installed = Some(Installed {
+                key: String::new(),
+                version: "incomplete".into(),
+                files: placed,
+                when: crate::now(),
+            });
+        }
+        return out;
+    }
+    out.ok = true;
+    if is_yoink && matches!(dep.kind, Kind::AppImage | Kind::Binary) {
+        out.yoink_exe = task.exe.clone();
+    }
+    dep.installed = Some(Installed {
+        key: task.remote.as_ref().map(|r| r.key.clone()).unwrap_or_default(),
+        version: task.to.clone(),
+        files: task.new_files.clone(),
+        when: crate::now(),
+    });
+    // The package's own icon is better than an avatar, even for an app that
+    // follows the repository's icon (only an icon file found in the
+    // repository is kept then).
+    if let Some((bytes, ext, source)) = &task.icon {
+        let keep = match app.icon_source {
+            IconSource::Custom => true,
+            IconSource::Repo => app.icon_auto,
+            _ => false,
+        };
+        if !keep {
+            if let Ok(file) = save_icon(&app.id, app.icon.as_deref(), bytes, ext) {
+                app.icon = Some(file);
+                app.icon_source = *source;
+                out.icon_changed = true;
+            }
+        }
+    }
+    out
+}
+
+/// Remembers what was picked for a question a plan asked (which file inside
+/// the package, which VST2 plugins), as globs that later versions match.
+pub fn apply_pick(library: &mut Library, pick: &Pick, chosen: &[&str]) {
+    let globs: Vec<String> = chosen.iter().map(|o| pattern::derive(o, Some(&pick.version))).collect();
+    let Some(app) = library.app_mut(&pick.app_id) else { return };
+    let Some(d) = app.deployments.iter_mut().find(|d| d.id == pick.dep_id) else { return };
+    if pick.vst2 {
+        if globs.is_empty() {
+            d.formats.vst2 = false;
+        } else {
+            d.vst2 = globs;
+        }
+    } else {
+        d.inner = globs.into_iter().next().unwrap_or_default();
+    }
+}
+
+/// What a new app's channels offer: Releases, then (when Releases offer
+/// nothing) the newest Actions builds.
+pub fn first_offers(forge: &dyn Forge) -> Vec<(Channel, anyhow::Result<Offer>)> {
+    let mut offers = Vec::new();
+    let rel = Channel::Releases { prerelease: false };
+    let r = forge.offer(&rel);
+    let empty = r.as_ref().map(|o| o.files.is_empty()).unwrap_or(true);
+    offers.push((rel, r));
+    if empty {
+        let act = Channel::Actions {
+            workflow: String::new(),
+            branch: String::new(),
+        };
+        let r = forge.offer(&act);
+        offers.push((act, r));
+    }
+    offers
+}
+
+/// The pattern for a file a channel offers: its version numbers (and, for
+/// Releases, the tag) become `*`.
+pub fn pattern_for(offer: &Offer, channel: &Channel, file_name: &str) -> String {
+    let tag = match channel {
+        Channel::Releases { .. } => Some(offer.version.as_str()),
+        Channel::Actions { .. } => None,
+    };
+    pattern::derive(file_name, tag)
+}
+
+/// The most likely file on offer that no pattern in `taken` already
+/// matches: its index in the offer.
+pub fn auto_pick(offer: &Offer, taken: &[String]) -> Option<usize> {
+    let free: Vec<(usize, &str)> = offer
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !taken.iter().any(|p| !p.is_empty() && pattern::glob_match(p, &f.name)))
+        .map(|(i, f)| (i, f.name.as_str()))
+        .collect();
+    let best = detect::best_candidate(free.iter().map(|(_, n)| *n))?;
+    Some(free[best].0)
+}
+
+/// Points a deployment at a file (its pattern), taking the kind the file
+/// looks like. The choices made inside the previous file go.
+pub fn set_file(dep: &mut Deployment, pattern: String, kind: Kind) {
+    set_kind(dep, kind);
+    dep.pattern = pattern;
+    dep.inner.clear();
+    dep.vst2.clear();
+}
+
+/// Changes a deployment's kind; a new kind gets its own default for the
+/// desktop entry, and the file picked inside the package goes.
+pub fn set_kind(dep: &mut Deployment, kind: Kind) {
+    if dep.kind != kind {
+        dep.desktop = kind.has_desktop_entry();
+        dep.inner.clear();
+    }
+    dep.kind = kind;
+}
+
+/// Puts a freshly fetched repository icon in place for an app that follows
+/// the repository's, when it differs from the one it has. True when it
+/// changed (the library needs saving).
+pub fn follow_icon(app: &mut App, icon: forge::Icon) -> bool {
+    if !app.icon_auto || app.icon_source == IconSource::Custom {
+        return false;
+    }
+    // An avatar (the repository has no icon) never replaces the package's
+    // own icon.
+    if icon.source == IconSource::Avatar && app.icon_source == IconSource::AppImage {
+        return false;
+    }
+    let same = app
+        .icon_path()
+        .and_then(|p| std::fs::read(p).ok())
+        .is_some_and(|old| old == icon.bytes);
+    if same && app.icon_source == icon.source {
+        return false;
+    }
+    match save_icon(&app.id, app.icon.as_deref(), &icon.bytes, icon.ext) {
+        Ok(file) => {
+            app.icon = Some(file);
+            app.icon_source = icon.source;
+            true
+        }
+        Err(e) => {
+            log::warn!("could not save the icon: {e:#}");
+            false
+        }
+    }
+}
+
+/// Saves an app's icon as `<id>.<ext>` in Yoink's icons folder (removing
+/// one of another type), returning its file name.
+pub fn save_icon(id: &str, old: Option<&str>, bytes: &[u8], ext: &str) -> anyhow::Result<String> {
+    let dir = crate::library::icons_dir();
+    std::fs::create_dir_all(&dir)?;
+    let file = format!("{}.{ext}", crate::library::slug(id));
+    if let Some(old) = old {
+        if old != file {
+            let _ = std::fs::remove_file(dir.join(old));
+        }
+    }
+    config::write_atomic(&dir.join(&file), bytes)?;
+    Ok(file)
+}
+
+/// Takes an app out of the library (its files stay), with its icon.
+pub fn drop_app(library: &mut Library, id: &str) {
+    if let Some(p) = library.app(id).and_then(|a| a.icon_path()) {
+        let _ = std::fs::remove_file(p);
+    }
+    library.apps.retain(|a| a.id != id);
+}
+
+// ------------------------------------------------------------------ marks
+
+/// The window keeps the library in memory and saves it whole, so it would
+/// undo what the command line changed meanwhile. While it is open, its
+/// process id is in this file.
+fn window_mark() -> PathBuf {
+    data_dir().join("window.pid")
+}
+
+/// Held by a command that changes the library, so two never overlap.
+fn cli_lock() -> PathBuf {
+    data_dir().join("cli.lock")
+}
+
+/// Whether a process with this id is running and is Yoink.
+fn is_yoink_process(pid: u32) -> bool {
+    if pid == std::process::id() {
+        return false;
+    }
+    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    let argv0 = cmdline.split(|b| *b == 0).next().unwrap_or(&[]);
+    let argv0 = String::from_utf8_lossy(argv0);
+    let base = argv0.rsplit('/').next().unwrap_or(&argv0).to_ascii_lowercase();
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    base.contains("yoink") || comm.trim().to_ascii_lowercase().contains("yoink")
+}
+
+fn pid_in(path: &Path) -> Option<u32> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// The window's process, if it is open.
+pub fn window_open() -> Option<u32> {
+    pid_in(&window_mark()).filter(|p| is_yoink_process(*p))
+}
+
+/// Says the window is open, until dropped.
+pub struct WindowMark;
+
+impl WindowMark {
+    pub fn set() -> WindowMark {
+        if let Err(e) = config::write_atomic(&window_mark(), std::process::id().to_string().as_bytes()) {
+            log::warn!("could not mark the window as open: {e:#}");
+        }
+        WindowMark
+    }
+}
+
+impl Drop for WindowMark {
+    fn drop(&mut self) {
+        if pid_in(&window_mark()) == Some(std::process::id()) {
+            let _ = std::fs::remove_file(window_mark());
+        }
+    }
+}
+
+/// Held while the command line changes the library or the settings.
+pub struct CliLock(PathBuf);
+
+impl CliLock {
+    /// Fails when the window is open or another command is changing things.
+    pub fn take() -> anyhow::Result<CliLock> {
+        if let Some(pid) = window_open() {
+            anyhow::bail!(
+                "Yoink's window is open (process {pid}): close it first, or it would undo these changes when it next saves"
+            );
+        }
+        let path = cli_lock();
+        std::fs::create_dir_all(data_dir())?;
+        for _ in 0..2 {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    let _ = write!(f, "{}", std::process::id());
+                    return Ok(CliLock(path));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if let Some(pid) = pid_in(&path).filter(|p| is_yoink_process(*p)) {
+                        anyhow::bail!("another yoink command (process {pid}) is changing things: wait for it to finish");
+                    }
+                    // Left behind by one that did not finish.
+                    let _ = std::fs::remove_file(&path);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        anyhow::bail!("could not take {}", path.display())
+    }
+}
+
+impl Drop for CliLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::Candidate;
+
+    fn offer(names: &[&str]) -> Offer {
+        Offer {
+            files: names
+                .iter()
+                .map(|n| Candidate {
+                    name: n.to_string(),
+                    size: 1,
+                })
+                .collect(),
+            version: "v1.2.3".into(),
+            note: String::new(),
+        }
+    }
+
+    #[test]
+    fn auto_pick_skips_taken_files() {
+        let o = offer(&["app-1.2.3-x86_64.AppImage", "app-1.2.3.apk"]);
+        let first = auto_pick(&o, &[]).unwrap();
+        let p = pattern_for(&o, &Channel::Releases { prerelease: false }, &o.files[first].name);
+        let second = auto_pick(&o, &[p]);
+        assert_ne!(Some(first), second);
+    }
+
+    #[test]
+    fn set_file_resets_choices() {
+        let mut d = Deployment::new("1".into(), Channel::Releases { prerelease: false }, Kind::Plugin, "a*".into());
+        d.inner = "x".into();
+        d.vst2 = vec!["y".into()];
+        d.desktop = false;
+        set_file(&mut d, "b*".into(), Kind::AppImage);
+        assert_eq!(d.pattern, "b*");
+        assert!(d.inner.is_empty() && d.vst2.is_empty());
+        assert!(d.desktop);
+    }
+}

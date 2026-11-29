@@ -17,9 +17,10 @@ use crate::config::{self, tilde, Settings, DIR_INFO};
 use crate::detect;
 use crate::forge::{self, Offer, Remote, RepoInfo};
 use crate::library::{
-    App as LibApp, Channel, Deployment, IconSource, Installed, Kind, Library, Source,
+    App as LibApp, Channel, Deployment, IconSource, Kind, Library, Source,
 };
 use crate::pattern;
+use crate::ops::Step;
 use crate::plan::{self, human_size, Pick, PlanContext, Prep, Task};
 use crate::secret;
 use crate::{
@@ -167,6 +168,7 @@ pub fn run() -> anyhow::Result<()> {
         settings_dirty: false,
     }));
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+    let _mark = crate::ops::WindowMark::set();
     connect(&ui);
     {
         let mut a = app.borrow_mut();
@@ -840,29 +842,9 @@ impl App {
     /// follows the repository's, when it differs from the one it has.
     fn follow_icon(&mut self, id: &str, icon: forge::Icon) {
         let Some(app) = self.library.app_mut(id) else { return };
-        if !app.icon_auto || app.icon_source == IconSource::Custom {
-            return;
-        }
-        // An avatar (the repository has no icon) never replaces the
-        // package's own icon.
-        if icon.source == IconSource::Avatar && app.icon_source == IconSource::AppImage {
-            return;
-        }
-        let same = app
-            .icon_path()
-            .and_then(|p| std::fs::read(p).ok())
-            .is_some_and(|old| old == icon.bytes);
-        if same && app.icon_source == icon.source {
-            return;
-        }
-        match save_icon(&app.id, app.icon.as_deref(), &icon.bytes, icon.ext) {
-            Ok(file) => {
-                app.icon = Some(file);
-                app.icon_source = icon.source;
-                self.icons.remove(id);
-                self.save_library();
-            }
-            Err(e) => log::warn!("could not save the icon: {e:#}"),
+        if crate::ops::follow_icon(app, icon) {
+            self.icons.remove(id);
+            self.save_library();
         }
     }
 
@@ -952,41 +934,42 @@ impl App {
                         a.refresh_app(&a_id);
                     });
                 };
-                set_working(format!("{}: checking…", app.name), None);
                 let forge = forge::forge(&app.source, token.clone());
-                let result = (|| -> anyhow::Result<Option<Prep>> {
-                    let remote = match remote {
-                        Some(r) => r,
-                        None => forge.resolve(&dep.channel, &dep.pattern, allow_failed)?,
-                    };
-                    if !force && dep.installed.as_ref().is_some_and(|i| i.key == remote.key) {
-                        return Ok(Some(Prep::UpToDate));
-                    }
-                    let mut last = Instant::now() - Duration::from_secs(1);
-                    let name = app.name.clone();
-                    let staged = plan::stage(forge.as_ref(), &remote, &cancel, &mut |done, total| {
-                        if last.elapsed() < Duration::from_millis(120) && Some(done) != total {
-                            return;
+                let ctx = PlanContext {
+                    dirs: &dirs,
+                    library: &library,
+                };
+                let mut last = Instant::now() - Duration::from_secs(1);
+                let name = app.name.clone();
+                let result = crate::ops::prepare(
+                    forge.as_ref(),
+                    &ctx,
+                    &app,
+                    &dep,
+                    remote,
+                    force,
+                    allow_failed,
+                    &cancel,
+                    &mut |step| match step {
+                        Step::Checking => set_working(format!("{name}: checking…"), None),
+                        Step::Downloading(done, total) => {
+                            if last.elapsed() < Duration::from_millis(120) && done != total {
+                                return;
+                            }
+                            last = Instant::now();
+                            let frac = done as f32 / total as f32;
+                            set_working(
+                                format!("{name}: downloading {}%", (frac * 100.0).round().min(100.0)),
+                                Some(frac),
+                            );
                         }
-                        last = Instant::now();
-                        let total = total.unwrap_or(remote.size).max(1);
-                        let frac = done as f32 / total as f32;
-                        set_working(
-                            format!("{name}: downloading {}%", (frac * 100.0).round().min(100.0)),
-                            Some(frac),
-                        );
-                    })?;
-                    set_working(format!("{}: looking inside…", app.name), None);
-                    let ctx = PlanContext {
-                        dirs: &dirs,
-                        library: &library,
-                    };
-                    Ok(Some(plan::build(&ctx, &app, &dep, &remote, &staged)?))
-                })();
+                        Step::LookingInside => set_working(format!("{name}: looking inside…"), None),
+                    },
+                );
                 match result {
-                    Ok(Some(Prep::Ready(t))) => ready.push(*t),
-                    Ok(Some(Prep::NeedPick(p))) => picks.push(p),
-                    Ok(Some(Prep::UpToDate)) | Ok(None) => {}
+                    Ok(Prep::Ready(t)) => ready.push(*t),
+                    Ok(Prep::NeedPick(p)) => picks.push(p),
+                    Ok(Prep::UpToDate) => {}
                     Err(e) => failed.push((app_id.clone(), dep_id.clone(), chain(&e))),
                 }
             }
@@ -1136,18 +1119,6 @@ impl App {
         self.ui().global::<PlanView>().set_shown(false);
     }
 
-    fn stop_dirs(&self) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = DIR_INFO
-            .iter()
-            .filter_map(|d| self.settings.dirs.path(d.0).ok())
-            .collect();
-        // Never prune above the home folder.
-        if let Some(h) = std::env::var_os("HOME") {
-            v.push(PathBuf::from(h));
-        }
-        v
-    }
-
     fn apply_plan(&mut self) {
         let Some(pending) = self.pending.as_ref() else {
             return;
@@ -1163,7 +1134,7 @@ impl App {
         self.ui().global::<PlanView>().set_applying(true);
         self.set_busy_text("Installing…");
         self.refresh_summary();
-        let stops = self.stop_dirs();
+        let stops = crate::ops::stop_dirs(&self.settings.dirs);
         for t in &tasks {
             let st = self.status.entry((t.app_id.clone(), t.dep_id.clone())).or_default();
             st.working = Some(if t.removal { "removing…" } else { "installing…" }.into());
@@ -1199,82 +1170,27 @@ impl App {
                 st.working = None;
                 st.progress = None;
             }
-            let Some(app) = self.library.app_mut(&t.app_id) else { continue };
-            if t.removal {
-                match &r {
-                    Ok(()) => {
-                        for d in &mut app.deployments {
-                            if t.dep_id.is_empty() || d.id == t.dep_id {
-                                d.installed = None;
-                            }
-                        }
-                        ok += 1;
-                    }
-                    Err(e) => errors.push(format!("{}: {e}", app.name)),
-                }
-                continue;
+            let Some(name) = self.library.app(&t.app_id).map(|a| a.name.clone()) else { continue };
+            let rec = crate::ops::record(&mut self.library, &t, placed, &r);
+            if rec.icon_changed {
+                self.icons.remove(&t.app_id);
             }
-            let is_yoink = app.is_yoink();
-            let Some(dep) = app.deployments.iter_mut().find(|d| d.id == t.dep_id) else {
-                continue;
-            };
+            if let Some(exe) = rec.yoink_exe {
+                self.restart_into = Some(exe);
+                yoink_updated = Some(t.to.clone());
+            }
             match r {
                 Ok(()) => {
-                    if is_yoink && matches!(dep.kind, Kind::AppImage | Kind::Binary) {
-                        if let Some(exe) = &t.exe {
-                            self.restart_into = Some(exe.clone());
-                            yoink_updated = Some(t.to.clone());
-                        }
-                    }
-                    let remote = t.remote.clone();
-                    dep.installed = Some(Installed {
-                        key: remote.as_ref().map(|r| r.key.clone()).unwrap_or_default(),
-                        version: t.to.clone(),
-                        files: t.new_files.clone(),
-                        when: crate::now(),
-                    });
-                    ok += 1;
-                    // The package's own icon is better than an avatar, even
-                    // for an app that follows the repository's icon (only an
-                    // icon file found in the repository is kept then).
-                    if let Some((bytes, ext, source)) = &t.icon {
-                        let keep = match app.icon_source {
-                            IconSource::Custom => true,
-                            IconSource::Repo => app.icon_auto,
-                            _ => false,
-                        };
-                        if !keep {
-                            if let Ok(file) = save_icon(&app.id, app.icon.as_deref(), bytes, ext) {
-                                app.icon = Some(file);
-                                app.icon_source = *source;
-                                self.icons.remove(&t.app_id);
-                            }
-                        }
-                    }
+                    ok += u32::from(rec.ok);
                     if let Some(st) = self.status.get_mut(&key) {
                         st.error = None;
                     }
                 }
                 Err(e) => {
-                    // Keep track of what was put in place, so it is cleaned
-                    // up by the next update or a removal.
-                    if let Some(inst) = &mut dep.installed {
-                        for p in placed {
-                            if !inst.files.contains(&p) {
-                                inst.files.push(p);
-                            }
+                    if !t.removal {
+                        if let Some(st) = self.status.get_mut(&key) {
+                            st.error = Some(e.lines().next().unwrap_or("").to_string());
                         }
-                    } else if !placed.is_empty() {
-                        dep.installed = Some(Installed {
-                            key: String::new(),
-                            version: "incomplete".into(),
-                            files: placed,
-                            when: crate::now(),
-                        });
-                    }
-                    let name = app.name.clone();
-                    if let Some(st) = self.status.get_mut(&key) {
-                        st.error = Some(e.lines().next().unwrap_or("").to_string());
                     }
                     errors.push(format!("{name}: {e}"));
                 }
@@ -1360,24 +1276,8 @@ impl App {
             self.toast("Pick one first", false);
             return;
         }
-        let version = s.current.version.clone();
-        let globs: Vec<String> = chosen
-            .iter()
-            .map(|o| pattern::derive(o, Some(&version)))
-            .collect();
-        if let Some(app) = self.library.app_mut(&s.current.app_id) {
-            if let Some(d) = app.deployments.iter_mut().find(|d| d.id == s.current.dep_id) {
-                if s.current.vst2 {
-                    if globs.is_empty() {
-                        d.formats.vst2 = false;
-                    } else {
-                        d.vst2 = globs;
-                    }
-                } else {
-                    d.inner = globs.into_iter().next().unwrap_or_default();
-                }
-            }
-        }
+        let chosen: Vec<&str> = chosen.iter().map(|o| o.as_str()).collect();
+        crate::ops::apply_pick(&mut self.library, &s.current, &chosen);
         self.save_library();
         self.ui().global::<Picker>().set_shown(false);
         for t in &s.ready {
@@ -1456,12 +1356,7 @@ impl App {
     }
 
     fn drop_app(&mut self, id: &str) {
-        if let Some(app) = self.library.app(id) {
-            if let Some(p) = app.icon_path() {
-                let _ = std::fs::remove_file(p);
-            }
-        }
-        self.library.apps.retain(|a| a.id != id);
+        crate::ops::drop_app(&mut self.library, id);
         self.status.retain(|(a, _), _| a != id);
         self.icons.remove(id);
     }
@@ -1618,22 +1513,14 @@ impl App {
             let f = forge::forge(&source, token);
             let info = f.info();
             let icon = if editing { Ok(None) } else { info.as_ref().ok().map(|_| f.icon()).unwrap_or(Ok(None)) };
-            let mut offers = Vec::new();
-            if info.is_ok() && !editing {
-                let rel = Channel::Releases { prerelease: false };
-                let r = f.offer(&rel);
-                let empty = r.as_ref().map(|o| o.files.is_empty()).unwrap_or(true);
-                offers.push((rel, r.map_err(|e| short(&e))));
-                if empty {
-                    // No releases: maybe builds from Actions.
-                    let act = Channel::Actions {
-                        workflow: String::new(),
-                        branch: String::new(),
-                    };
-                    let r = f.offer(&act).map_err(|e| short(&e));
-                    offers.push((act, r));
-                }
-            }
+            let offers: Vec<(Channel, Result<Offer, String>)> = if info.is_ok() && !editing {
+                crate::ops::first_offers(f.as_ref())
+                    .into_iter()
+                    .map(|(c, r)| (c, r.map_err(|e| short(&e))))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let info = info.map_err(|e| short(&e));
             let icon = icon.ok().flatten();
             post(move |a| a.editor_fetched(serial, source, info, icon, offers));
@@ -1905,15 +1792,7 @@ impl App {
             .filter(|(i, _)| *i != ed.selected)
             .map(|(_, d)| d.pattern.clone())
             .collect();
-        let free: Vec<(usize, &str)> = o
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| !taken.iter().any(|p| !p.is_empty() && pattern::glob_match(p, &f.name)))
-            .map(|(i, f)| (i, f.name.as_str()))
-            .collect();
-        let Some(best) = detect::best_candidate(free.iter().map(|(_, n)| *n)) else { return };
-        let i = free[best].0;
+        let Some(i) = crate::ops::auto_pick(o, &taken) else { return };
         self.editor_pick_inner(i);
     }
 
@@ -1929,32 +1808,16 @@ impl App {
         let Some(d) = ed.app.deployments.get(ed.selected) else { return };
         let Some(Ok(o)) = ed.offers.get(&channel_key(&d.channel)) else { return };
         let Some(f) = o.files.get(i) else { return };
-        let tag = match d.channel {
-            Channel::Releases { .. } => Some(o.version.clone()),
-            Channel::Actions { .. } => None,
-        };
-        let pat = pattern::derive(&f.name, tag.as_deref());
+        let pat = crate::ops::pattern_for(o, &d.channel, &f.name);
         let kind = detect::guess_kind(&f.name);
-        let d = &mut ed.app.deployments[ed.selected];
-        if d.kind != kind {
-            d.desktop = kind.has_desktop_entry();
-        }
-        d.kind = kind;
-        d.pattern = pat;
-        d.inner.clear();
-        d.vst2.clear();
+        crate::ops::set_file(&mut ed.app.deployments[ed.selected], pat, kind);
     }
 
     fn editor_set_kind(&mut self, k: usize) {
         self.editor_commit();
         let Some(ed) = &mut self.editor else { return };
         let Some(d) = ed.app.deployments.get_mut(ed.selected) else { return };
-        let kind = Kind::ALL[k.min(3)];
-        if d.kind != kind {
-            d.desktop = kind.has_desktop_entry();
-            d.inner.clear();
-        }
-        d.kind = kind;
+        crate::ops::set_kind(d, Kind::ALL[k.min(3)]);
         self.editor_show_deps();
         self.editor_show_dep();
     }
@@ -2098,7 +1961,7 @@ impl App {
             app.id = self.library.new_id(&app.source);
         }
         if let Some((bytes, ext, source)) = icon {
-            match save_icon(&app.id, app.icon.as_deref(), &bytes, &ext) {
+            match crate::ops::save_icon(&app.id, app.icon.as_deref(), &bytes, &ext) {
                 Ok(file) => {
                     app.icon = Some(file);
                     app.icon_source = source;
@@ -2406,19 +2269,4 @@ fn version_label() -> String {
     } else {
         crate::VERSION.to_string()
     }
-}
-
-/// Saves an app's icon as `<id>.<ext>` in Yoink's icons folder (removing
-/// one of another type), returning its file name.
-fn save_icon(id: &str, old: Option<&str>, bytes: &[u8], ext: &str) -> anyhow::Result<String> {
-    let dir = crate::library::icons_dir();
-    std::fs::create_dir_all(&dir)?;
-    let file = format!("{}.{ext}", crate::library::slug(id));
-    if let Some(old) = old {
-        if old != file {
-            let _ = std::fs::remove_file(dir.join(old));
-        }
-    }
-    config::write_atomic(&dir.join(&file), bytes)?;
-    Ok(file)
 }

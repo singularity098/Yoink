@@ -6931,6 +6931,7 @@ dependencies = [
  "flate2",
  "hex",
  "keyring",
+ "libc",
  "log",
  "lzma-rs",
  "regex",

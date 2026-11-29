@@ -157,18 +157,84 @@ updates the script to match.
 
 ## Command line
 
+Everything the window does to your apps can also be done from a terminal
+or a script. `yoink` with no arguments opens the window; with a command, it
+does that and exits.
+
 ```
-yoink                                   open the window
-yoink --probe OWNER/REPO [releases|pre|actions[:BRANCH]] [PATTERN]
-yoink --inspect FILE
+yoink list [--json]                     your apps and what each one installed
+yoink info APP [--json]                 everything about one app
+yoink check [APP...] [--json] [--exit-code]
+yoink update [APP...] [--force] [--dry-run] [-y]
+yoink add OWNER/REPO [DEPLOYMENT OPTIONS] [--name NAME] [--icon FILE] [--install] [-y]
+yoink edit APP [--deployment ID | --new-deployment] [DEPLOYMENT OPTIONS] [--name NAME]
+yoink remove APP [--deployment ID] [--keep-files] [--dry-run] [-y]
+yoink options [KEY [VALUE]]
+yoink token [status | set | clear]
+yoink probe OWNER/REPO [releases|pre|actions[:BRANCH]] [PATTERN]
+yoink inspect FILE
 yoink --plasma-status | --install-plasma-env | --remove-plasma-env
 yoink --version | --help
 ```
 
-- `--probe` shows what a repository offers and which build a pattern would
-  install, without downloading anything.
-- `--inspect` shows what Yoink finds inside a package.
+- **APP** is an app's id (as `yoink list` shows it), its name or its
+  repository (`owner/name` or the URL).
+- **`check`** says what is new upstream, without downloading anything. With
+  `--exit-code` it exits with 100 when updates are waiting, for scripts.
+- **`update`** works as in the window: it downloads the builds, shows the
+  plan, and changes nothing until you say yes. Without APPs it updates
+  everything (and installs what is not installed yet). `--force`
+  reinstalls the current build; `--dry-run` only shows the plan.
+- **`add`** looks the repository up and, unless you give `--pattern`, picks
+  the likeliest file, as the window does. `--install` installs it straight
+  away.
+- **`edit`** changes an app's name or icon, one of its deployments
+  (`--deployment ID`, or the only one), or adds a deployment
+  (`--new-deployment`).
+- **`remove`** shows what it will delete first. `--keep-files` only stops
+  managing the app; with `--deployment ID`, only that deployment goes.
+- **`options`** lists the options; `yoink options bin ~/bin` sets one.
+- **`token set`** reads the token from stdin (`yoink token set < file`), so
+  it stays out of your shell's history.
+- **`probe`** shows what a repository offers and which build a pattern
+  would install, without downloading anything; **`inspect`** shows what
+  Yoink finds inside a package.
 - The `--…-plasma-…` options manage the KDE Plasma script described above.
+
+Deployment options, for `add` and `edit`:
+
+| Option | Sets |
+| --- | --- |
+| `--channel releases\|pre\|actions` | Releases, Releases with pre-releases, or Actions builds |
+| `--workflow FILE`, `--branch NAME` | which Actions runs (any workflow and the default branch when left empty) |
+| `--pattern GLOB` | the release asset or artifact to download (`*` and `?` match anything) |
+| `--kind appimage\|binary\|plugin\|apk` | what it is (guessed from the file's name otherwise) |
+| `--inner GLOB` | the file to use inside the package, when it holds several |
+| `--vst2 GLOB` | a VST2 `.so` to install (repeat for more) |
+| `--formats vst2,vst3,lv2,clap` | which plugin formats to install |
+| `--install-name NAME` | the executable's name in your bin folder |
+| `--desktop`, `--no-desktop` | whether to write a desktop entry |
+
+**In scripts:** a command that would change files asks first when run from a
+terminal; elsewhere it needs `-y` (`--yes`), or it changes nothing and
+fails. When an update needs a choice only you can make (which of several
+AppImages in a package, which VST2 plugins), a terminal asks; a script
+fails with the `yoink edit` command that settles it. `-q` (`--quiet`) hides
+the progress. The exit status is 0 when all went well and 1 when anything
+failed.
+
+```bash
+# Update everything every night, logging what changed.
+yoink update -y -q >> ~/yoink.log 2>&1
+
+# Add an app and install it without questions.
+yoink add someone/tool --kind binary --install -y
+```
+
+Commands that change your apps or options refuse to run while Yoink's
+window is open, because the window would undo their changes when it next
+saves. Close the window first (`list`, `info`, `check`, `probe` and
+`--dry-run` are fine any time).
 
 Environment variables:
 

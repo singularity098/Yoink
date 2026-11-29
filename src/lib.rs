@@ -4,6 +4,7 @@
 pub mod app;
 pub mod appimage;
 pub mod archive;
+pub mod cli;
 pub mod config;
 pub mod desktop;
 pub mod detect;
@@ -12,6 +13,7 @@ pub mod forge;
 pub mod http;
 mod icons;
 pub mod library;
+pub mod ops;
 pub mod pattern;
 pub mod plan;
 pub mod plasma;
