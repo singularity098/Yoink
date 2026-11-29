@@ -32,12 +32,6 @@
   <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#glow)"/>
   <g clip-path="url(#clip)">
     <ellipse cx="128" cy="240" rx="90" ry="26" fill="#7278fe" opacity=".16"/>
-    <path d="M52 51 Q52 58 59 58 Q52 58 52 65 Q52 58 45 58 Q52 58 52 51Z" fill="#fff" opacity=".8"/>
-    <path d="M206 69 Q206 74 211 74 Q206 74 206 79 Q206 74 201 74 Q206 74 206 69Z" fill="#fff" opacity=".6"/>
-    <path d="M196 190 Q196 196 202 196 Q196 196 196 202 Q196 196 190 196 Q196 196 196 190Z" fill="#eaebff" opacity=".7"/>
-    <circle cx="70" cy="186" r="2" fill="#eaebff" opacity=".6"/>
-    <circle cx="188" cy="168" r="2.2" fill="#fff" opacity=".5"/>
-    <circle cx="214" cy="120" r="1.6" fill="#fff" opacity=".5"/>
   </g>
   <!-- the magnet: dark rim, gradient body, inner shadow, outer and top highlights -->
   <path d="M78 122 V102 A50 50 0 0 1 178 102 V122" fill="none" stroke="#1c163b" stroke-width="35"/>
