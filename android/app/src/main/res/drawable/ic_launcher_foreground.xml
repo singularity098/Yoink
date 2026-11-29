@@ -50,6 +50,5 @@
             <path android:pathData="M 128 176 L 158 190 L 128 204 L 98 190 Z" android:fillColor="#40BAA6F0" />
             <path android:pathData="M 98 190 L 128 176 L 158 190" android:strokeColor="#80FFFFFF" android:strokeWidth="1.5" android:strokeLineJoin="round" />
         </group>
-        <path android:pathData="M 122 150 L 128 144 L 134 150" android:strokeColor="#80FFFFFF" android:strokeWidth="2.5" android:strokeLineCap="round" />
     </group>
 </vector>
