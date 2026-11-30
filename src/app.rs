@@ -136,6 +136,13 @@ pub struct App {
 
 pub fn run() -> anyhow::Result<()> {
     let settings = Settings::load();
+    // A restart (after updating Yoink) opens its window even while the old
+    // one is still closing.
+    let restarted = std::env::var_os(RESTARTED).is_some();
+    std::env::remove_var(RESTARTED);
+    if settings.single_instance && !restarted && crate::single::hand_over(&config::config_dir(), &[]) {
+        return Ok(());
+    }
     crate::desktop::select_backend(settings.native_wayland, &settings.dirs);
     let ui = MainWindow::new()?;
     crate::icons::install(&ui);
@@ -169,6 +176,16 @@ pub fn run() -> anyhow::Result<()> {
     }));
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     let _mark = crate::ops::WindowMark::set();
+    // Later starts bring this window to the front.
+    let _listening = {
+        let window = ui.as_weak();
+        crate::single::on_open(move |_| {
+            if let Some(ui) = window.upgrade() {
+                crate::single::raise(ui.window());
+            }
+        });
+        crate::single::listen(&config::config_dir())
+    };
     connect(&ui);
     {
         let mut a = app.borrow_mut();
@@ -398,6 +415,9 @@ fn check_token(token: String) {
 /// Starts `exe` on its own. Yoink's files are its own, so a missing
 /// executable bit is put back first (a plain copy can lose it); a folder
 /// mounted `noexec` still refuses, and says so.
+/// Set for the new Yoink a restart starts (see `run`).
+const RESTARTED: &str = "YOINK_RESTARTED";
+
 fn spawn_exe(exe: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(m) = std::fs::metadata(exe) {
@@ -407,6 +427,7 @@ fn spawn_exe(exe: &Path) -> std::io::Result<()> {
         }
     }
     let mut cmd = std::process::Command::new(exe);
+    cmd.env(RESTARTED, "1");
     // Not the old AppImage's mount: the new one sets these itself.
     for var in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
         cmd.env_remove(var);
@@ -2036,6 +2057,7 @@ impl App {
         p.set_allow_failed(self.settings.allow_failed_runs);
         p.set_hover_opens(self.settings.hover_opens);
         p.set_native_wayland(self.settings.native_wayland);
+        p.set_single_instance(self.settings.single_instance);
         p.set_app_subdirs(self.settings.dirs.app_subdirs);
         p.set_version(version_label().into());
         self.sync_self();
@@ -2126,6 +2148,7 @@ impl App {
                 self.ui().set_hover_opens(v);
             }
             "native-wayland" => self.settings.native_wayland = v,
+            "single-instance" => self.settings.single_instance = v,
             "app-subdirs" => self.settings.dirs.app_subdirs = v,
             _ => return,
         }

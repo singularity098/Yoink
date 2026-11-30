@@ -28,9 +28,10 @@ export global Prefs {
     in property <bool> allow-failed;
     in property <bool> hover-opens;
     in property <bool> native-wayland;
+    in property <bool> single-instance;
     in property <bool> app-subdirs;
     // By id: check-on-startup, allow-failed, hover-opens, native-wayland,
-    // app-subdirs.
+    // single-instance, app-subdirs.
     callback set-flag(string, bool);
 
     in property <string> version;
@@ -297,6 +298,14 @@ export component OptionsPanel inherits Rectangle {
                         Toggle {
                             checked: Prefs.hover-opens;
                             toggled(v) => { root.interacted(); Prefs.set-flag("hover-opens", v); }
+                        }
+                    }
+                    SettingRow {
+                        label: "Allow only one instance";
+                        detail: "Starting Yoink again brings this window to the front instead of opening another.";
+                        Toggle {
+                            checked: Prefs.single-instance;
+                            toggled(v) => { root.interacted(); Prefs.set-flag("single-instance", v); }
                         }
                     }
                     SettingRow {
