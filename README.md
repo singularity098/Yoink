@@ -34,7 +34,9 @@ Android (Kotlin and Jetpack Compose), in
 
 Archives can be zip, tar (gz, xz, zst, bz2) or 7z. AppImages and binaries
 can also get a `.desktop` entry: the one inside the AppImage or package,
-pointed at where it was delivered, or one Yoink writes.
+pointed at where it was delivered, or one Yoink writes. Entries go to
+`applications/` and their icons to `icons/` in your share folder
+(`~/.local/share`), where desktops look for them.
 
 **File types.** With its desktop entry on, an app's file types are
 registered too, so the file manager opens its files in it and shows their
@@ -135,25 +137,27 @@ everything else, and installed last. When it has been updated, **Restart
 Yoink** appears in the toolbar. Replacing the running executable is safe.
 
 The deployment's *Desktop entry* setting works like any other app's:
-`yoink.desktop` and `yoink.svg` go to your desktop entries and icons
-folders and are removed with it.
+`yoink.desktop` and `yoink.svg` go to `applications/` and `icons/` in your
+share folder and are removed with it.
 
-### Desktop entries in a synced folder (KDE Plasma)
+### A share folder in a synced folder (KDE Plasma)
 
-Desktops only look for apps in `~/.local/share/applications` and the
-system's folders. To keep your desktop entries in a synced folder instead:
+Desktops only look for apps, file types and icons in `~/.local/share` and
+the system's folders. To keep your share folder (and with it the app menu
+entries, file types and icons Yoink writes) in a synced folder instead:
 
-1. Set the desktop entries folder to an `applications` folder anywhere, for
-   example `~/Sync/Yoink/applications`.
-2. Turn on Options → Folders → *Show these desktop entries in KDE Plasma*.
+1. Set the share folder to a folder anywhere, for example `~/Sync/Yoink`.
+2. Turn on Options → Folders → *Show the share folder's apps and file types
+   in KDE Plasma*.
 
 Yoink then writes `~/.config/plasma-workspace/env/yoink.sh`, which Plasma
-runs at login, to add the folder's parent (`~/Sync/Yoink`) to the front of
-`XDG_DATA_DIRS`. It takes effect from the next login.
+runs at login, to add the share folder to the front of `XDG_DATA_DIRS`, so
+Plasma finds the entries in its `applications/`, the file types in its
+`mime/` and the icons in its `icons/`. It takes effect from the next login.
 
 The script belongs to the computer, not to the synced settings, so turn it
-on once on each computer. If the desktop entries folder changes, Yoink
-updates the script to match.
+on once on each computer. If the share folder changes, Yoink updates the
+script to match.
 
 ## Command line
 

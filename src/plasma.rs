@@ -1,9 +1,10 @@
-//! Making a desktop-entries folder outside `~/.local/share` visible to KDE
-//! Plasma. Desktops look for apps in `applications/` below each folder of
-//! `XDG_DATA_DIRS`; Plasma sources `~/.config/plasma-workspace/env/*.sh`
-//! at login, before the session starts, so a script there that puts the
-//! folder holding the desktop-entries folder in front of `XDG_DATA_DIRS`
-//! makes every app of the session see it.
+//! Making a share folder outside `~/.local/share` visible to KDE Plasma.
+//! Desktops look for apps in `applications/`, for file types in `mime/` and
+//! for icons in `icons/` below each folder of `XDG_DATA_DIRS`; Plasma
+//! sources `~/.config/plasma-workspace/env/*.sh` at login, before the
+//! session starts, so a script there that puts the share folder in front of
+//! `XDG_DATA_DIRS` makes every app of the session see the app menu entries,
+//! file types and icons Yoink writes there.
 //!
 //! The settings can be synced between computers, the script is not: what
 //! state it is in is always read from the script itself, never remembered.
@@ -40,23 +41,16 @@ fn searched_by_default() -> Vec<PathBuf> {
     v
 }
 
-/// The folder to add to `XDG_DATA_DIRS` for the desktop-entries folder
-/// `desktop`: the one it is the `applications` folder of.
-pub fn data_dir_for(desktop: &Path) -> Result<PathBuf, String> {
-    let desktop = strip_slash(desktop);
-    if !desktop.is_absolute() {
-        return Err("The desktop entries folder must be a full path.".into());
+/// The share folder `share` as it goes into `XDG_DATA_DIRS`, if it can.
+pub fn data_dir_for(share: &Path) -> Result<PathBuf, String> {
+    let share = strip_slash(share);
+    if !share.is_absolute() {
+        return Err("The share folder must be a full path.".into());
     }
-    if desktop.to_string_lossy().contains(':') {
-        return Err("The desktop entries folder has a ':' in its path, which XDG_DATA_DIRS cannot hold.".into());
+    if share.to_string_lossy().contains(':') {
+        return Err("The share folder has a ':' in its path, which XDG_DATA_DIRS cannot hold.".into());
     }
-    match (desktop.file_name(), desktop.parent()) {
-        (Some(name), Some(parent)) if name == "applications" => Ok(parent.to_path_buf()),
-        _ => Err(format!(
-            "Desktops only look in folders named applications: set the desktop entries folder to one, like {}/applications.",
-            tilde(&desktop)
-        )),
-    }
+    Ok(share)
 }
 
 fn strip_slash(p: &Path) -> PathBuf {
@@ -73,8 +67,8 @@ pub fn script_text(data: &Path) -> String {
         .replace('$', "\\$");
     format!(
         "{MARK} (Options → Folders), for this computer only: puts {d}\n\
-         # in front of the folders desktops look in for apps (its applications/\n\
-         # folder holds the desktop entries). Plasma reads it at login.\n\
+         # in front of the folders desktops look in for apps, file types and icons\n\
+         # (its applications/, mime/ and icons/). Plasma reads it at login.\n\
          export XDG_DATA_DIRS=\"{escaped}:${{XDG_DATA_DIRS:-/usr/local/share:/usr/share}}\"\n"
     )
 }
@@ -117,9 +111,9 @@ fn active(data: &Path) -> bool {
 /// Where things stand, read from the disk and this session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
-    /// The folder the desktop entries go in cannot be added, and why.
+    /// The share folder cannot be added, and why.
     Unusable(String),
-    /// Desktops already look there (`~/.local/share/applications`).
+    /// Desktops already look there (`~/.local/share`).
     NotNeeded(PathBuf),
     /// No script; this folder would be added.
     Missing(PathBuf),
@@ -141,9 +135,9 @@ impl State {
     pub fn describe(&self) -> String {
         match self {
             State::Unusable(why) => why.clone(),
-            State::NotNeeded(_) => "Not needed: desktops already look in this desktop entries folder.".into(),
+            State::NotNeeded(_) => "Not needed: desktops already look in this share folder.".into(),
             State::Missing(data) => format!(
-                "Adds {} to where KDE Plasma looks for apps, from the next login. Written on this computer only, not synced.",
+                "Adds {} to where KDE Plasma looks for app menu entries, file types and their icons, from the next login. Written on this computer only, not synced.",
                 tilde(data)
             ),
             State::Current { script, active: true, .. } => {
@@ -158,21 +152,21 @@ impl State {
                 tilde(data)
             ),
             State::Other { script, data: None, .. } => {
-                format!("{} is there, but this desktop entries folder needs none.", tilde(script))
+                format!("{} is there, but this share folder needs none.", tilde(script))
             }
         }
     }
 }
 
-/// The state for the desktop-entries folder in `dirs`.
+/// The state for the share folder in `dirs`.
 pub fn state(dirs: &Dirs) -> State {
     // Without a script: what this folder needs.
-    let bare = match dirs.path("desktop") {
-        Err(_) => State::Unusable("Set the desktop entries folder first.".into()),
-        Ok(desktop) => match data_dir_for(&desktop) {
+    let bare = match dirs.path("share") {
+        Err(_) => State::Unusable("Set the share folder first.".into()),
+        Ok(share) => match data_dir_for(&share) {
             Err(why) => State::Unusable(why),
             Ok(data) if searched_by_default().iter().any(|d| strip_slash(d) == data) => {
-                State::NotNeeded(desktop)
+                State::NotNeeded(data)
             }
             Ok(data) => State::Missing(data),
         },
@@ -190,14 +184,14 @@ pub fn state(dirs: &Dirs) -> State {
     }
 }
 
-/// Writes the script for the desktop-entries folder in `dirs` (replacing
+/// Writes the script for the share folder in `dirs` (replacing
 /// one that is there).
 pub fn install(dirs: &Dirs) -> anyhow::Result<PathBuf> {
     use anyhow::Context;
     let data = match state(dirs) {
         State::Missing(data) | State::Current { data, .. } | State::Other { data: Some(data), .. } => data,
         State::NotNeeded(_) | State::Other { data: None, .. } => {
-            anyhow::bail!("desktops already look in this desktop entries folder")
+            anyhow::bail!("desktops already look in this share folder")
         }
         State::Unusable(why) => anyhow::bail!("{why}"),
     };
@@ -217,8 +211,8 @@ pub fn remove() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A script Yoink wrote that adds another folder than the desktop-entries
-/// folder now set (it was changed here, or in the synced settings) is
+/// A script Yoink wrote that adds another folder than the share folder now
+/// set (it was changed here, or in the synced settings) is
 /// rewritten for it. Returns the script when it was.
 pub fn follow(dirs: &Dirs) -> anyhow::Result<Option<PathBuf>> {
     match state(dirs) {
@@ -232,14 +226,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn data_dir_is_the_parent_of_applications() {
-        assert_eq!(
-            data_dir_for(Path::new("/h/Sync/Yoink/applications/")).unwrap(),
-            PathBuf::from("/h/Sync/Yoink")
-        );
-        assert!(data_dir_for(Path::new("/h/Sync/Yoink")).is_err());
-        assert!(data_dir_for(Path::new("/h/a:b/applications")).is_err());
-        assert!(data_dir_for(Path::new("rel/applications")).is_err());
+    fn data_dir_is_the_share_folder() {
+        assert_eq!(data_dir_for(Path::new("/h/Sync/Yoink/")).unwrap(), PathBuf::from("/h/Sync/Yoink"));
+        assert!(data_dir_for(Path::new("/h/a:b")).is_err());
+        assert!(data_dir_for(Path::new("rel/share")).is_err());
     }
 
     #[test]

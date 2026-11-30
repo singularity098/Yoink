@@ -2060,7 +2060,7 @@ impl App {
         }
         self.settings.dirs.set(id, path);
         self.save_settings();
-        if id == "desktop" {
+        if id == "share" {
             match crate::plasma::follow(&self.settings.dirs) {
                 Ok(Some(_)) => self.toast("Plasma will look in the new folder from the next login", false),
                 Ok(None) => {}

@@ -73,8 +73,9 @@ Looking without changing anything:
   inspect FILE                     what Yoink finds inside a package
 
   --plasma-status | --install-plasma-env | --remove-plasma-env
-                                   the KDE Plasma script for desktop entries kept
-                                   in a folder of your own (see the README)
+                                   the KDE Plasma script for a share folder of
+                                   your own: app menu entries, file types and
+                                   icons (see the README)
   --version | --help
 
 Common options: -y/--yes applies without asking (needed when not run from a
@@ -1354,7 +1355,7 @@ fn options(args: &[String]) -> Result<u8> {
                 return Err(unknown_option(key));
             }
             s.save()?;
-            if key == "desktop" {
+            if key == "share" {
                 match crate::plasma::follow(&s.dirs) {
                     Ok(Some(path)) => println!("Updated {} (from the next login)", tilde(&path)),
                     Ok(None) => {}

@@ -847,8 +847,8 @@ fn desktop_actions(
     actions: &mut Vec<Action>,
     new_files: &mut Vec<PathBuf>,
 ) -> anyhow::Result<()> {
-    let desktop_dir = ctx.dirs.path("desktop")?;
-    let icon_dir = ctx.dirs.path("icons")?;
+    let desktop_dir = ctx.dirs.desktop()?;
+    let icon_dir = ctx.dirs.icons()?;
     let yoink = app.is_yoink();
     // Yoink brings its entry and icon built in, named after its window's app
     // id (so the taskbar matches them), when the package has none.

@@ -20,8 +20,6 @@ pub struct Dirs {
     pub lv2: String,
     pub clap: String,
     pub apk: String,
-    pub desktop: String,
-    pub icons: String,
     /// Each app's files in a subfolder of its own (the packages folder).
     pub app_subdirs: bool,
 }
@@ -39,8 +37,6 @@ impl Default for Dirs {
             lv2: "~/.lv2".into(),
             clap: "~/.clap".into(),
             apk: String::new(),
-            desktop: "~/.local/share/applications".into(),
-            icons: "~/.local/share/icons".into(),
             app_subdirs: true,
         }
     }
@@ -51,15 +47,17 @@ pub const DIR_INFO: &[(&str, &str, &str)] = &[
     ("appimage", "AppImages", "AppImages are delivered here."),
     ("bin", "Executables (bin)", "Single executables, and the bin/ of packages laid out as bin, lib, share."),
     ("lib", "Libraries (lib)", "The lib/ of packages laid out as bin, lib, share."),
-    ("share", "Shared data (share)", "The share/ of packages laid out as bin, lib, share."),
+    (
+        "share",
+        "Shared data (share)",
+        "The share/ of packages laid out as bin, lib, share, and where desktop entries (applications/), icons (icons/) and file types (mime/) are written.",
+    ),
     ("package", "Packages", "The archives that binaries and plugins came in are kept here."),
     ("vst3", "VST3 plugins", "Where .vst3 bundles go."),
     ("lv2", "LV2 plugins", "Where .lv2 bundles go."),
     ("clap", "CLAP plugins", "Where .clap plugins go."),
     ("vst2", "VST2 plugins", "Where the VST2 .so files you pick go."),
     ("apk", "Android APKs", "APKs are saved here, for syncing to your phone."),
-    ("desktop", "Desktop entries", "Where .desktop files are written."),
-    ("icons", "Icons", "Where the icons of desktop entries are written."),
 ];
 
 impl Dirs {
@@ -75,8 +73,6 @@ impl Dirs {
             "lv2" => &self.lv2,
             "clap" => &self.clap,
             "apk" => &self.apk,
-            "desktop" => &self.desktop,
-            "icons" => &self.icons,
             _ => "",
         }
     }
@@ -93,8 +89,6 @@ impl Dirs {
             "lv2" => &mut self.lv2,
             "clap" => &mut self.clap,
             "apk" => &mut self.apk,
-            "desktop" => &mut self.desktop,
-            "icons" => &mut self.icons,
             _ => return,
         };
         *slot = value;
@@ -112,6 +106,18 @@ impl Dirs {
             anyhow::bail!("the {label} folder is not set (Options)");
         }
         Ok(expand(raw))
+    }
+
+    /// Where desktop entries are written: `applications/` in the share
+    /// folder, the only place desktops look for them.
+    pub fn desktop(&self) -> anyhow::Result<PathBuf> {
+        Ok(self.path("share")?.join("applications"))
+    }
+
+    /// Where the icons of desktop entries are written: `icons/` in the
+    /// share folder.
+    pub fn icons(&self) -> anyhow::Result<PathBuf> {
+        Ok(self.path("share")?.join("icons"))
     }
 }
 
@@ -273,6 +279,9 @@ mod tests {
         assert_eq!(partial.theme, "Ember");
         assert_eq!(partial.dirs.bin, "/b");
         assert_eq!(partial.dirs.lib, Dirs::default().lib);
+        // Folders that are no longer settings are ignored.
+        let old: Settings = toml::from_str("[dirs]\ndesktop = \"/d/applications\"\nicons = \"/i\"\n").unwrap();
+        assert_eq!(old.dirs, Dirs::default());
     }
 
     #[test]

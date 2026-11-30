@@ -225,12 +225,12 @@ fn data_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
 }
 
-/// Where Yoink writes its entry and icon: the Desktop entries and Icons
-/// folders set in Options, as for every app it manages.
+/// Where Yoink writes its entry and icon: `applications/` and `icons/` in
+/// the share folder set in Options, as for every app it manages.
 fn own_paths(dirs: &Dirs) -> anyhow::Result<(PathBuf, PathBuf)> {
     Ok((
-        dirs.path("desktop")?.join(OWN_ENTRY_NAME),
-        dirs.path("icons")?.join(icon_file_name(APP_ID, OWN_ICON, "svg")),
+        dirs.desktop()?.join(OWN_ENTRY_NAME),
+        dirs.icons()?.join(icon_file_name(APP_ID, OWN_ICON, "svg")),
     ))
 }
 
@@ -320,7 +320,7 @@ pub fn stale_own_icons(dirs: &Dirs, keep: &Path) -> Vec<PathBuf> {
     if field(&text, SELF_MARK).is_none() {
         return Vec::new();
     }
-    let legacy = dirs.path("icons").ok().map(|d| d.join(format!("{APP_ID}.svg")));
+    let legacy = dirs.icons().ok().map(|d| d.join(format!("{APP_ID}.svg")));
     let mut out: Vec<PathBuf> = Vec::new();
     for p in own_icon_named(&text).into_iter().chain(legacy) {
         if p != keep && p.is_file() && !out.contains(&p) {
@@ -500,15 +500,16 @@ mod tests {
     }
 
     #[test]
-    fn own_entry_goes_to_the_folders_set() {
-        let mut dirs = Dirs::default();
-        dirs.desktop = "/custom/apps".into();
-        dirs.icons = "/custom/icons".into();
+    fn own_entry_goes_to_the_share_folder_set() {
+        let mut dirs = Dirs {
+            share: "/custom/share".into(),
+            ..Dirs::default()
+        };
         let (entry, icon) = own_paths(&dirs).unwrap();
-        assert_eq!(entry, Path::new("/custom/apps/yoink.desktop"));
-        assert_eq!(icon, Path::new("/custom/icons").join(icon_file_name("yoink", OWN_ICON, "svg")));
+        assert_eq!(entry, Path::new("/custom/share/applications/yoink.desktop"));
+        assert_eq!(icon, Path::new("/custom/share/icons").join(icon_file_name("yoink", OWN_ICON, "svg")));
         assert_eq!(entry_candidates(&dirs)[0], entry);
-        dirs.desktop.clear();
+        dirs.share.clear();
         assert!(own_paths(&dirs).is_err());
     }
 

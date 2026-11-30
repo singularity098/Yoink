@@ -23,8 +23,6 @@ fn env() -> Env {
         lv2: d("lv2"),
         clap: d("clap"),
         apk: d("apk"),
-        desktop: d("applications"),
-        icons: d("icons"),
         app_subdirs: true,
     };
     Env {
@@ -116,6 +114,7 @@ fn stops(env: &Env) -> Vec<PathBuf> {
     crate::config::DIR_INFO
         .iter()
         .map(|d| env.dirs.path(d.0).unwrap())
+        .chain([env.dirs.desktop().unwrap(), env.dirs.icons().unwrap()])
         .collect()
 }
 
@@ -147,7 +146,7 @@ fn binary_prefix_layout() {
             h.join("bin/tool"),
             h.join("lib/libtool.so"),
             h.join("share/tool/data.txt"),
-            h.join("applications/tool.desktop"),
+            h.join("share/applications/tool.desktop"),
         ]
     );
     assert!(t
@@ -321,7 +320,7 @@ fn appimage_from_a_zip_with_desktop_entry() {
     ai[10] = 2;
     let s = staged(&env, "Tool-x86_64.AppImage.zip", &[("Tool-1.2-x86_64.AppImage", ai, 0o644)]);
     // A file already there that Yoink did not put there.
-    write(&h.join("applications/tool.desktop"), b"mine", 0o644);
+    write(&h.join("share/applications/tool.desktop"), b"mine", 0o644);
     let t = ready(build(&ctx, &app, &dep, &remote("Tool-x86_64.AppImage.zip", "v1.2"), &s).unwrap());
     let exe = h.join("Applications/Tool-1.2-x86_64.AppImage");
     assert_eq!(t.new_files[0], exe);
@@ -333,7 +332,7 @@ fn appimage_from_a_zip_with_desktop_entry() {
     res.unwrap();
     let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
     assert_eq!(mode & 0o111, 0o111);
-    let text = std::fs::read_to_string(h.join("applications/tool.desktop")).unwrap();
+    let text = std::fs::read_to_string(h.join("share/applications/tool.desktop")).unwrap();
     assert!(text.contains(&format!("Exec={} %U", exe.display())), "{text}");
 }
 
@@ -402,8 +401,8 @@ fn yoink_reinstalls_over_itself() {
     assert!(!rows.iter().any(|r| r.tone == 8), "no warnings: {rows:?}");
     // Its desktop entry follows the deployment's setting, like any app's:
     // Yoink's own entry and icon, pointed at where it was delivered.
-    let entry = h.join("applications/yoink.desktop");
-    let icon = h.join("icons").join(crate::desktop::icon_file_name("yoink", crate::desktop::own_icon(), "svg"));
+    let entry = h.join("share/applications/yoink.desktop");
+    let icon = h.join("share/icons").join(crate::desktop::icon_file_name("yoink", crate::desktop::own_icon(), "svg"));
     assert_eq!(t.new_files, vec![exe.clone(), icon.clone(), entry.clone()]);
     assert_eq!(t.exe.as_ref(), Some(&exe), "what a restart runs");
     let mut running = std::fs::File::open(&exe).unwrap();
@@ -431,9 +430,9 @@ fn yoink_replaces_the_entry_it_wrote_for_itself() {
     };
     let h = env.root.join("home");
     // The entry and icon an older Yoink wrote from its Options switch.
-    let entry = h.join("applications/yoink.desktop");
-    let old_icon = h.join("icons/yoink.svg");
-    let icon = h.join("icons").join(crate::desktop::icon_file_name("yoink", crate::desktop::own_icon(), "svg"));
+    let entry = h.join("share/applications/yoink.desktop");
+    let old_icon = h.join("share/icons/yoink.svg");
+    let icon = h.join("share/icons").join(crate::desktop::icon_file_name("yoink", crate::desktop::own_icon(), "svg"));
     write(&entry, b"[Desktop Entry]\nName=Yoink\nExec=/old/yoink\nX-Yoink-Self=true\n", 0o644);
     write(&old_icon, b"<svg/>", 0o644);
     let (mut app, mut dep) = app(Kind::Binary);
@@ -510,8 +509,8 @@ fn yoink_updates_itself_as_a_binary() {
     let rows = t.rows();
     assert!(rows.iter().any(|r| r.verb == "Note" && r.text.contains("this is Yoink itself")));
     let exe = env.dirs.path("bin").unwrap().join("yoink");
-    let entry = env.dirs.path("desktop").unwrap().join("yoink.desktop");
-    let icon = env.dirs.path("icons").unwrap().join(crate::desktop::icon_file_name("yoink", crate::desktop::own_icon(), "svg"));
+    let entry = env.dirs.desktop().unwrap().join("yoink.desktop");
+    let icon = env.dirs.icons().unwrap().join(crate::desktop::icon_file_name("yoink", crate::desktop::own_icon(), "svg"));
     assert_eq!(t.new_files, vec![exe.clone(), icon, entry], "installed as `yoink`, with its desktop entry");
     assert_eq!(t.exe.as_ref(), Some(&exe));
     let (_, res) = apply(&t, &stops(&env));
@@ -546,7 +545,7 @@ fn flat_package_brings_its_entry_and_file_types() {
     let t = ready(build(&ctx, &app, &dep, &remote("Tool-1.0.tar.gz", "v1.0"), &s).unwrap());
     let h = env.root.join("home");
     for f in [
-        h.join("applications/tool.desktop"),
+        h.join("share/applications/tool.desktop"),
         h.join("share/mime/packages/tool.xml"),
         h.join("share/icons/hicolor/scalable/mimetypes/application-x-tool.svg"),
     ] {
@@ -555,7 +554,7 @@ fn flat_package_brings_its_entry_and_file_types() {
     assert!(t.rows().iter().any(|r| r.text.contains("registers 1 file type: application/x-tool")));
     let (_, r) = apply(&t, &stops(&env));
     r.unwrap();
-    let entry = std::fs::read_to_string(h.join("applications/tool.desktop")).unwrap();
+    let entry = std::fs::read_to_string(h.join("share/applications/tool.desktop")).unwrap();
     assert!(entry.contains("MimeType=application/x-tool;\n"), "{entry}");
     assert!(entry.contains(&format!("Exec={} %f\n", h.join("bin/tool").display())), "{entry}");
     let refresh = crate::filetypes::Refresh::of(t.touched());

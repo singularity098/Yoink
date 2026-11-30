@@ -39,7 +39,7 @@ export global Prefs {
     in property <bool> self-listed;
     callback add-self();
     in property <string> config-path;
-    // KDE Plasma told at login to look in the desktop entries folder (a
+    // KDE Plasma told at login to look in the share folder (a
     // script on this computer, read from the disk, never from settings).
     in property <bool> plasma-on;
     in property <bool> plasma-enabled;
@@ -246,7 +246,7 @@ export component OptionsPanel inherits Rectangle {
                         }
                     }
                     SettingRow {
-                        label: "Show these desktop entries in KDE Plasma";
+                        label: "Show the share folder's apps and file types in KDE Plasma";
                         detail: Prefs.plasma-status;
                         Toggle {
                             checked: Prefs.plasma-on;

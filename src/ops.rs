@@ -17,6 +17,8 @@ use crate::plan::{self, Pick, PlanContext, Prep, Task};
 /// home folder.
 pub fn stop_dirs(dirs: &Dirs) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = DIR_INFO.iter().filter_map(|d| dirs.path(d.0).ok()).collect();
+    v.extend(dirs.desktop().ok());
+    v.extend(dirs.icons().ok());
     if let Some(h) = std::env::var_os("HOME") {
         v.push(PathBuf::from(h));
     }
