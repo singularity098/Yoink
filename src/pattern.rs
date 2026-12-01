@@ -126,5 +126,11 @@ mod tests {
         // The derived pattern matches the next version.
         let p = derive("Surge-XT-1.3.1-linux-x86_64.tar.gz", Some("release_xt_1.3.1"));
         assert!(glob_match(&p, "Surge-XT-1.3.4-linux-x86_64.tar.gz"), "{p}");
+        // <App>-<version>-<platform>-<architecture>, dev builds with the commit.
+        let p = derive("Kaia-0.9.0-621a938-android-universal.apk", None);
+        assert_eq!(p, "Kaia-*-*-android-universal.apk");
+        assert!(glob_match(&p, "Kaia-0.9.1-b1c2d3e-android-universal.apk"), "{p}");
+        assert_eq!(derive("Chippy-0.3.0-android-arm64.apk", Some("v0.3.0")), "Chippy-*-android-arm64.apk");
+        assert_eq!(derive("Fretbored-1.2.0-linux-x86_64.AppImage", Some("v1.2.0")), "Fretbored-*-linux-x86_64.AppImage");
     }
 }

@@ -82,13 +82,14 @@ android {
         buildConfig = true
     }
 
-    // Yoink-<version>.apk (and Yoink-<version>-debug.apk) instead of app-release.apk.
+    // Yoink-<version>-android-universal.apk (and ...-debug.apk) instead of app-release.apk:
+    // packages are named <App>-<version>-<platform>-<architecture>; no native code, so universal.
     applicationVariants.all {
         val variant = this
         val type = if (variant.buildType.name == "release") "" else "-${variant.buildType.name}"
         outputs.all {
             (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
-                "Yoink-${variant.versionName}$type.apk"
+                "Yoink-${variant.versionName}-android-universal$type.apk"
         }
     }
 

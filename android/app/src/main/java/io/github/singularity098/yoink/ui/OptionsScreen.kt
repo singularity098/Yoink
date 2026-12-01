@@ -175,7 +175,7 @@ fun OptionsScreen(model: YoinkModel, padding: PaddingValues, onBack: () -> Unit)
                 if (short.isNotEmpty() && !BuildConfig.VERSION_NAME.endsWith(short)) Dim("Commit $short")
                 Spacer(Modifier.height(8.dp))
                 Dim(
-                    "Yoink can keep itself up to date: add singularity098/Yoink and pick Yoink-<version>.apk " +
+                    "Yoink can keep itself up to date: add singularity098/Yoink and pick Yoink-<version>-android-universal.apk " +
                         "(from Releases, or the Actions artifact for dev builds)."
                 )
                 Spacer(Modifier.height(10.dp))

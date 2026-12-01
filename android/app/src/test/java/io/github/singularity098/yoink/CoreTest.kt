@@ -40,6 +40,11 @@ class CoreTest {
         val dev = Pattern.derive("Yoink-0.1.0-3eeaca9.apk")
         assertEquals("Yoink-*-*.apk", dev)
         assertTrue(dev, Pattern.matches(dev, "Yoink-0.2.0-b1c2d3e.apk"))
+        // <App>-<version>-<platform>-<architecture>.apk
+        val named = Pattern.derive("Yoink-0.1.0-3eeaca9-android-universal.apk")
+        assertEquals("Yoink-*-*-android-universal.apk", named)
+        assertTrue(named, Pattern.matches(named, "Yoink-0.2.0-b1c2d3e-android-universal.apk"))
+        assertEquals("Chippy-*-android-arm64.apk", Pattern.derive("Chippy-0.3.0-android-arm64.apk", "v0.3.0"))
     }
 
     @Test
