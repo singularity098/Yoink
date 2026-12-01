@@ -31,6 +31,9 @@ use crate::{
 thread_local! {
     static APP: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) };
     static CURSOR: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// The window's place and size the last time it was neither maximized
+    /// nor minimized: what to restore it to next time.
+    static RESTORED: std::cell::Cell<Option<Geometry>> = const { std::cell::Cell::new(None) };
 }
 
 /// Runs `f` with the app on the UI thread (from any thread).
@@ -198,18 +201,42 @@ pub fn run() -> anyhow::Result<()> {
             a.check_all();
         }
     }
-    ui.show()?;
     {
+        // The size and place it had when last not maximized, so
+        // un-maximizing goes back there too. Both are set before it shows
+        // (no jump), and the size and maximizing again once winit has made
+        // the window: showing resets the width to the preferred one, and a
+        // window manager can miss a maximize asked for before the window is
+        // mapped.
         let a = app.borrow();
+        let size = slint::LogicalSize::new(a.settings.width.max(720.0), a.settings.height.max(480.0));
+        ui.window().set_size(size);
+        if let (Some(x), Some(y)) = (a.settings.x, a.settings.y) {
+            ui.window().set_position(slint::PhysicalPosition::new(x, y));
+        }
         if a.settings.maximized {
             ui.window().set_maximized(true);
             ui.set_window_maximized(true);
-        } else {
-            ui.window().set_size(slint::LogicalSize::new(
-                a.settings.width.max(720.0),
-                a.settings.height.max(480.0),
-            ));
         }
+        let maximized = a.settings.maximized;
+        ui.show()?;
+        // Once the window exists, as winit makes it only after the event loop
+        // starts.
+        let weak = ui.as_weak();
+        let _ = slint::spawn_local(async move {
+            use slint::winit_030::WinitWindowAccessor;
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.window().winit_window().await.is_err() {
+                return;
+            }
+            if maximized {
+                // To winit directly: Slint takes it as maximized already.
+                ui.window().with_winit_window(|w| w.set_maximized(true));
+            } else {
+                ui.window().set_size(size);
+                with_app(Box::new(|a: &mut App| a.keep_on_screen()));
+            }
+        });
     }
     slint::run_event_loop()?;
     if let Ok(mut a) = app.try_borrow_mut() {
@@ -366,9 +393,15 @@ fn connect(ui: &MainWindow) {
         use slint::winit_030::winit::event::WindowEvent;
         use slint::winit_030::{EventResult, WinitWindowAccessor};
         ui.window().on_winit_window_event(move |w, e| {
-            if let WindowEvent::CursorMoved { position, .. } = e {
-                let s = w.scale_factor();
-                CURSOR.with(|c| c.set((position.x as f32 / s, position.y as f32 / s)));
+            match e {
+                WindowEvent::CursorMoved { position, .. } => {
+                    let s = w.scale_factor();
+                    CURSOR.with(|c| c.set((position.x as f32 / s, position.y as f32 / s)));
+                }
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    w.with_winit_window(note_geometry);
+                }
+                _ => {}
             }
             EventResult::Propagate
         });
@@ -2246,17 +2279,57 @@ impl App {
 
     // -------------------------------------------------------------- window
 
+    /// Notes whether the window is maximized, and the size and place it
+    /// had when it last was not (or before it was minimized).
     fn remember_window(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let w = ui.window();
-        self.settings.maximized = w.is_maximized();
-        if !w.is_maximized() {
-            let size = w.size().to_logical(w.scale_factor());
-            if size.width > 100.0 && size.height > 100.0 {
-                self.settings.width = size.width;
-                self.settings.height = size.height;
-            }
+        if !w.is_minimized() {
+            self.settings.maximized = w.is_maximized();
+            self.with_winit(note_geometry);
         }
+        let Some(g) = RESTORED.with(|r| r.get()) else { return };
+        let scale = w.scale_factor();
+        let (width, height) = (g.width as f32 / scale, g.height as f32 / scale);
+        if width > 100.0 && height > 100.0 {
+            self.settings.width = width;
+            self.settings.height = height;
+        }
+        if let Some((x, y)) = g.position {
+            self.settings.x = Some(x);
+            self.settings.y = Some(y);
+        }
+    }
+
+    /// A place remembered from another arrangement of screens can be off
+    /// all of them now: then the window goes to the middle of the primary
+    /// screen.
+    fn keep_on_screen(&self) {
+        if self.settings.x.is_none() {
+            return;
+        }
+        self.with_winit(|w| {
+            let Ok(pos) = w.outer_position() else { return };
+            let size = w.outer_size();
+            // A corner of the title bar must be on a screen.
+            let (x, y) = (pos.x + 40, pos.y + 20);
+            let mut monitors = w.available_monitors().peekable();
+            if monitors.peek().is_none() {
+                return;
+            }
+            let visible = monitors.any(|m| {
+                let (mp, ms) = (m.position(), m.size());
+                x >= mp.x && y >= mp.y && x < mp.x + ms.width as i32 && y < mp.y + ms.height as i32
+            });
+            if visible {
+                return;
+            }
+            let Some(m) = w.primary_monitor().or_else(|| w.available_monitors().next()) else { return };
+            let (mp, ms) = (m.position(), m.size());
+            let cx = mp.x + (ms.width as i32 - size.width as i32).max(0) / 2;
+            let cy = mp.y + (ms.height as i32 - size.height as i32).max(0) / 2;
+            w.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(cx, cy));
+        });
     }
 
     /// Once the window manager has taken over a move or a resize, the
@@ -2283,6 +2356,33 @@ impl App {
             ui.window().with_winit_window(f);
         }
     }
+}
+
+/// The window's place and size, in physical pixels.
+#[derive(Clone, Copy)]
+struct Geometry {
+    position: Option<(i32, i32)>,
+    width: u32,
+    height: u32,
+}
+
+/// Notes the window's place and size while it is neither maximized nor
+/// minimized, so that is what is remembered even if it is closed maximized.
+fn note_geometry(w: &slint::winit_030::winit::window::Window) {
+    if w.is_maximized() || w.is_minimized() == Some(true) || w.fullscreen().is_some() {
+        return;
+    }
+    let size = w.inner_size();
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    // Native Wayland cannot tell where a window is; keep the last place known.
+    let position = w
+        .outer_position()
+        .ok()
+        .map(|p| (p.x, p.y))
+        .or_else(|| RESTORED.with(|r| r.get()).and_then(|g| g.position));
+    RESTORED.with(|r| r.set(Some(Geometry { position, width: size.width, height: size.height })));
 }
 
 fn version_label() -> String {

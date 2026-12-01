@@ -138,6 +138,11 @@ pub struct Settings {
     pub single_instance: bool,
     pub width: f32,
     pub height: f32,
+    /// Where the window's top left corner was (physical pixels), when not
+    /// maximized. Unset on native Wayland, where windows cannot place
+    /// themselves.
+    pub x: Option<i32>,
+    pub y: Option<i32>,
     pub maximized: bool,
     /// The order of the app list: added, name, updated, updates, repo.
     pub sort: String,
@@ -159,6 +164,8 @@ impl Default for Settings {
             single_instance: true,
             width: 1100.0,
             height: 760.0,
+            x: None,
+            y: None,
             maximized: false,
             sort: "added".into(),
             sort_reversed: false,
