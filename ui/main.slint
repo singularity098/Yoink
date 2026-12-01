@@ -122,7 +122,17 @@ component TopBar inherits Rectangle {
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.gear-line; weight: 1.6; tip: "Options (,)"; clicked => { root.open-options(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.minimize-line; tip: "Minimise"; clicked => { root.minimize(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.maximized ? Icons.restore-line : Icons.maximize-line; weight: 1.6; tip: root.maximized ? "Restore" : "Maximise"; clicked => { root.toggle-maximize(); } }
-        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.close; tip: "Quit"; clicked => { root.close-window(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.close; hot: corner.has-hover; held: corner.pressed; tip: "Quit"; clicked => { root.close-window(); } }
+    }
+    // Maximised, the close button reaches into the screen's corner: the
+    // pointer thrown to the top-right pixel lands on it.
+    corner := TouchArea {
+        x: parent.width - self.width;
+        y: 0;
+        width: 40px;
+        height: parent.height;
+        enabled: root.maximized;
+        clicked => { root.close-window(); }
     }
 }
 

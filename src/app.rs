@@ -392,6 +392,7 @@ fn connect(ui: &MainWindow) {
     {
         use slint::winit_030::winit::event::WindowEvent;
         use slint::winit_030::{EventResult, WinitWindowAccessor};
+        let weak = ui.as_weak();
         ui.window().on_winit_window_event(move |w, e| {
             match e {
                 WindowEvent::CursorMoved { position, .. } => {
@@ -400,6 +401,21 @@ fn connect(ui: &MainWindow) {
                 }
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                     w.with_winit_window(note_geometry);
+                    // Maximised or restored however it happened (the window
+                    // manager too: dragging a maximised window's title bar
+                    // restores it), so the restore button and the resize
+                    // edges follow.
+                    let mut maximized = None;
+                    w.with_winit_window(|w| {
+                        if w.is_minimized() != Some(true) {
+                            maximized = Some(w.is_maximized());
+                        }
+                    });
+                    if let (Some(m), Some(ui)) = (maximized, weak.upgrade()) {
+                        if ui.get_window_maximized() != m {
+                            ui.set_window_maximized(m);
+                        }
+                    }
                 }
                 _ => {}
             }
