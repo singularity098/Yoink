@@ -138,6 +138,37 @@ component TopBar inherits Rectangle {
 
 component Toolbar inherits HorizontalLayout {
     spacing: 8px;
+    if Apps.rows.length > 1: SortButton { }
+    Rectangle { horizontal-stretch: 1; }
+    // The whole list's status, so an update shows without scrolling (while
+    // a plan is prepared or applied, the busy text below says what happens).
+    if !Apps.busy && Apps.summary != "": VerticalLayout {
+        alignment: center;
+        StatusPill {
+            text: Apps.summary;
+            tone: Apps.summary-tone;
+            always-framed: true;
+            min-height: 30px;
+            pad-x: 14px;
+            font-size: Theme.font-small + 1px;
+        }
+    }
+    if Apps.busy: HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: Apps.busy-text;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.close;
+            tip: "Stop";
+            clicked => { Apps.cancel-busy(); }
+        }
+    }
     BigButton {
         text: "Add";
         icon-line: MoreIcons.plus-line;
@@ -165,37 +196,6 @@ component Toolbar inherits HorizontalLayout {
         primary: true;
         tip: "Yoink was updated: start the new version";
         clicked => { Apps.restart(); }
-    }
-    Rectangle { horizontal-stretch: 1; }
-    // The whole list's status, so an update shows without scrolling (while
-    // a plan is prepared or applied, the busy text below says what happens).
-    if !Apps.busy && Apps.summary != "": VerticalLayout {
-        alignment: center;
-        StatusPill {
-            text: Apps.summary;
-            tone: Apps.summary-tone;
-            always-framed: true;
-            min-height: 30px;
-            pad-x: 14px;
-            font-size: Theme.font-small + 1px;
-        }
-    }
-    if Apps.rows.length > 1: SortButton { }
-    if Apps.busy: HorizontalLayout {
-        spacing: 8px;
-        Text {
-            text: Apps.busy-text;
-            color: Theme.text-dim;
-            font-size: Theme.font-small;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        IconButton {
-            y: (parent.height - self.height) / 2;
-            icon: Icons.close;
-            tip: "Stop";
-            clicked => { Apps.cancel-busy(); }
-        }
     }
 }
 
