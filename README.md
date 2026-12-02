@@ -8,7 +8,7 @@ It runs on Linux (Rust, with a [Slint](https://slint.dev) interface) and on
 Android (Kotlin and Jetpack Compose), in
 [Chippy](https://github.com/singularity098/Chippy)'s dark style.
 
-![Yoink's main window: a list of apps, each showing its repository, kind, source and version, with one update waiting](docs/screenshot.png)
+![Yoink's main window: twelve apps in two columns, each showing its repository, kind, source and version, all up to date](docs/screenshot.png)
 
 ## Features
 
@@ -84,26 +84,36 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
 
 ## Using it
 
-- **Add** an app: type `owner/name` or paste the repository's URL, then
-  pick the file.
+- **Add** an app (Ctrl+N): type `owner/name` or paste the repository's URL,
+  then pick the file.
 - **Icons**: Yoink looks in the repository for an icon (preferring a square
   one) and falls back to the owner's avatar. An AppImage's own icon
   replaces it at the first update. In the app's edit dialog, *Choose…* uses
   an image of your own, *From repo* fetches the repository's icon again,
   and *Follow the repo* (on for newly added apps, off once you choose your
   own image) keeps it in step with the repository.
+- **The list** shows each app's kind, source and version, with a status
+  pill (up to date, update, not installed) and a note when a newer build is still
+  in progress. It takes two columns when the window is wide enough.
 - **Sort** the list by date added, name, last updated, updates first or
   repository, optionally reversed. Yoink remembers your choice.
 - **Remove** an app: delete everything it put in place (you see the list
   first), or just stop managing it.
 - **Options** (the gear, or `,`) slide out from the right:
   - **GitHub**: your token.
-  - **Folders**: where each kind of package goes.
+  - **Folders**: where each kind of package goes, a folder per app for the
+    kept archives, and the KDE Plasma option described below.
   - **Updates**: check when Yoink starts, use builds from failed runs.
   - **Look**: the theme (Iris, Ember, Abyss, Phosphor, Synthwave, Gold
     Leaf, Aurora, Blood Moon, Glacier, Graphite or Oxide), opening Options by
-    resting the mouse on the window's edge, and native Wayland.
-  - **Yoink**: the version, and adding Yoink to your apps.
+    resting the mouse on the window's edge, allowing only one instance (on
+    by default: starting Yoink again brings its window to the front), and
+    native Wayland.
+  - **Yoink**: the version, and adding Yoink to your apps (or editing its
+    entry, once it is there).
+- **The window** remembers its size and position (and whether it was
+  maximized) between runs. On native Wayland, where windows can't place
+  themselves, only the size is kept.
 
 ### The GitHub token
 
@@ -170,8 +180,9 @@ yoink list [--json]                     your apps and what each one installed
 yoink info APP [--json]                 everything about one app
 yoink check [APP...] [--json] [--exit-code]
 yoink update [APP...] [--force] [--dry-run] [-y]
-yoink add OWNER/REPO [DEPLOYMENT OPTIONS] [--name NAME] [--icon FILE] [--install] [-y]
+yoink add OWNER/REPO [DEPLOYMENT OPTIONS] [--name NAME] [--icon FILE] [--again] [--install] [-y]
 yoink edit APP [--deployment ID | --new-deployment] [DEPLOYMENT OPTIONS] [--name NAME]
+           [--icon FILE] [--follow-repo-icon | --no-follow-repo-icon]
 yoink remove APP [--deployment ID] [--keep-files] [--dry-run] [-y]
 yoink options [KEY [VALUE]]
 yoink token [status | set | clear]
@@ -191,8 +202,10 @@ yoink --version | --help
   reinstalls the current build; `--dry-run` only shows the plan.
 - **`add`** looks the repository up and, unless you give `--pattern`, picks
   the likeliest file, as the window does. `--install` installs it straight
-  away.
-- **`edit`** changes an app's name or icon, one of its deployments
+  away. A repository already in the list is refused unless you give
+  `--again` (or add a deployment with `yoink edit APP --new-deployment`).
+- **`edit`** changes an app's name or icon (and whether it follows the
+  repository's icon), one of its deployments
   (`--deployment ID`, or the only one), or adds a deployment
   (`--new-deployment`).
 - **`remove`** shows what it will delete first. `--keep-files` only stops
@@ -224,8 +237,8 @@ terminal; elsewhere it needs `-y` (`--yes`), or it changes nothing and
 fails. When an update needs a choice only you can make (which of several
 AppImages in a package, which VST2 plugins), a terminal asks; a script
 fails with the `yoink edit` command that settles it. `-q` (`--quiet`) hides
-the progress. The exit status is 0 when all went well and 1 when anything
-failed.
+the progress. The exit status is 0 when all went well, 1 when anything
+failed, and 100 from `check --exit-code` when updates are waiting.
 
 ```bash
 # Update everything every night, logging what changed.
@@ -298,8 +311,12 @@ themes, that deals only in APKs and installs them itself.
 - **APK folder**: pick any folder (shared storage, an SD card, a synced or
   cloud folder) and Yoink also saves each APK it installs there, replacing
   that app's previous one. If saving fails, the install still goes ahead.
+- **Sort** the list (the button in the title bar) the same ways as on the
+  desktop, optionally reversed.
 - **Yoink updating itself**: add `singularity098/Yoink` and pick
   `Yoink-<version>-android-universal.apk`, from Releases or Actions builds.
+
+<img src="docs/screenshot-android.jpg" alt="Yoink for Android: the app list with Sort, refresh and Options in the title bar, each app up to date" width="300">
 
 Needs Android 8 or newer. Split APK bundles (`.apks`, `.xapk`) aren't
 supported.
