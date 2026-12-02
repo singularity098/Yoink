@@ -144,6 +144,7 @@ export component StatusPill inherits Rectangle {
             font-size: root.font-size;
             font-weight: Theme.regular;
             vertical-alignment: center;
+            horizontal-alignment: center;
             overflow: elide;
         }
     }
@@ -151,10 +152,13 @@ export component StatusPill inherits Rectangle {
 
 component DepLine inherits Rectangle {
     in property <DepRow> dep;
-    min-height: 26px;
+    min-height: 24px;
     VerticalLayout {
         spacing: 2px;
+        // Packed to the left, so the versions sit at the same place on
+        // every card, whatever room the right-hand column takes.
         HorizontalLayout {
+            alignment: start;
             spacing: 10px;
             Text {
                 text: root.dep.label;
@@ -162,8 +166,7 @@ component DepLine inherits Rectangle {
                 font-size: Theme.font-small;
                 font-weight: Theme.regular;
                 vertical-alignment: center;
-                min-width: 120px;
-                horizontal-stretch: 0;
+                width: 110px;
                 overflow: elide;
             }
             Text {
@@ -203,6 +206,8 @@ component DepLine inherits Rectangle {
 component AppCard inherits Rectangle {
     in property <AppRow> app;
     in property <int> index;
+    // The height of a status pill, so each note's row matches its pill's.
+    property <length> pill-height: probe.preferred-height;
     border-radius: Theme.radius;
     background: Theme.surface;
     border-width: 1px;
@@ -212,18 +217,25 @@ component AppCard inherits Rectangle {
         double-clicked => { Apps.edit(root.index); }
     }
 
+    probe := StatusPill { visible: false; text: "x"; tone: 1; }
+
     HorizontalLayout {
-        padding: Theme.pad;
-        spacing: Theme.pad;
-        AppIcon {
-            y: Theme.pad;
-            icon: root.app.icon;
-            has-icon: root.app.has-icon;
-            letter: root.app.letter;
+        padding: 12px;
+        padding-left: Theme.pad;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            AppIcon {
+                size: 44px;
+                icon: root.app.icon;
+                has-icon: root.app.has-icon;
+                letter: root.app.letter;
+            }
         }
         VerticalLayout {
+            alignment: start;
             horizontal-stretch: 1;
-            spacing: 4px;
+            spacing: 2px;
             HorizontalLayout {
                 spacing: 10px;
                 Text {
@@ -262,7 +274,7 @@ component AppCard inherits Rectangle {
                     alignment: center;
                     spacing: 4px;
                     for d in root.app.deps: HorizontalLayout {
-                        height: 22px;
+                        height: root.pill-height;
                         padding-right: d.note != "" ? 8px : 0px;
                         Text {
                             text: d.note;
@@ -271,7 +283,7 @@ component AppCard inherits Rectangle {
                             font-weight: Theme.regular;
                             vertical-alignment: center;
                             horizontal-alignment: right;
-                            max-width: 280px;
+                            max-width: 240px;
                             overflow: elide;
                         }
                     }
@@ -280,7 +292,7 @@ component AppCard inherits Rectangle {
                     alignment: center;
                     spacing: 4px;
                     for d in root.app.deps: StatusPill {
-                        height: 22px;
+                        height: root.pill-height;
                         text: d.status;
                         tone: d.tone;
                     }
@@ -337,6 +349,13 @@ component AppCard inherits Rectangle {
 }
 
 export component AppList inherits Rectangle {
+    // One column of cards, or two once the window is wide enough for both
+    // to keep their versions, pills and buttons in one line. Set when the
+    // width changes, not bound to it: a binding would add and remove cards
+    // in the middle of drawing them, which Slint does not survive.
+    property <int> cols: 1;
+    init => { self.cols = self.width >= 1400px ? 2 : 1; }
+    changed width => { self.cols = self.width >= 1400px ? 2 : 1; }
     if Apps.rows.length == 0: VerticalLayout {
         alignment: center;
         spacing: 14px;
@@ -367,19 +386,33 @@ export component AppList inherits Rectangle {
             }
         }
     }
-    if Apps.rows.length > 0: ScrollView {
+    if Apps.rows.length > 0: list := ScrollView {
+        // The order runs left to right, then down.
+        property <int> cols: root.cols;
+        property <length> gap: 10px;
+        property <length> card-width: (self.visible-width - 6px - (self.cols - 1) * self.gap) / self.cols;
         // Drag to scroll, for touchscreens (winit gives touches as mouse events).
         mouse-drag-pan-enabled: true;
         viewport-height: col.preferred-height;
         viewport-width: self.visible-width;
         col := VerticalLayout {
             width: parent.visible-width;
-            spacing: 10px;
+            spacing: list.gap;
             padding-right: 6px;
             padding-bottom: 20px;
-            for a[i] in Apps.rows: AppCard {
-                app: a;
-                index: i;
+            for r in ceil(Apps.rows.length / list.cols): HorizontalLayout {
+                alignment: start;
+                spacing: list.gap;
+                AppCard {
+                    width: list.card-width;
+                    app: Apps.rows[r * list.cols];
+                    index: r * list.cols;
+                }
+                if list.cols == 2 && r * 2 + 1 < Apps.rows.length: AppCard {
+                    width: list.card-width;
+                    app: Apps.rows[r * 2 + 1];
+                    index: r * 2 + 1;
+                }
             }
         }
     }
