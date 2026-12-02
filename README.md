@@ -28,7 +28,7 @@ Android (Kotlin and Jetpack Compose), in
 | Kind | Where it goes |
 | --- | --- |
 | **AppImage** | Your AppImages folder (`~/Applications`). An AppImage inside a zip is unpacked and the zip discarded. The previous version is replaced. |
-| **Binary** | A lone executable goes to your bin folder (`~/.local/bin`). A package laid out as `bin/`, `lib/`, `share/` is spread over your bin, lib and share folders. The archive is kept in the packages folder, one subfolder per app (unless you turn that off). |
+| **Binary** | A lone executable goes to your bin folder (`~/.local/bin`): a compiled program or, in a package without one, a script (a launcher starting with `#!`). A package laid out as `bin/`, `lib/`, `share/` is spread over your bin, lib and share folders. The archive is kept in the packages folder, one subfolder per app (unless you turn that off). |
 | **Plugin** | `.vst3`, `.lv2` and `.clap` plugins go to their own folders, replacing older versions. VST2 plugins are plain `.so` files, so you pick which ones once, at the first install. |
 | **APK** | Saved to your APK folder for syncing to your phone, replacing the previous one. Installing it on the phone is up to you, or to Yoink for Android. |
 

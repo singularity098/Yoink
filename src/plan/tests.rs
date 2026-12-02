@@ -248,6 +248,31 @@ fn several_executables_need_a_pick_once() {
 }
 
 #[test]
+fn a_zipped_launcher_script_is_installed_executable() {
+    // An Actions artifact holding a self-extracting launcher script (a shell
+    // script with the app appended); zip lost its executable bit.
+    let env = env();
+    let lib = Library::default();
+    let ctx = PlanContext {
+        dirs: &env.dirs,
+        library: &lib,
+    };
+    let (app, dep) = app(Kind::Binary);
+    let mut script = b"#!/bin/sh\nexit 0\n".to_vec();
+    script.extend_from_slice(&[0, 0xff, 0xfe]);
+    let mut s = staged(&env, "tool-1.0-linux-any.zip", &[("tool", script.clone(), 0o644)]);
+    s.ftype = FileType::Zip;
+    let t = ready(build(&ctx, &app, &dep, &remote("tool-1.0-linux-any.zip", "v1.0"), &s).unwrap());
+    let h = env.root.join("home");
+    assert!(t.new_files.contains(&h.join("bin/tool")));
+    let (_, r) = apply(&t, &stops(&env));
+    r.unwrap();
+    assert_eq!(std::fs::read(h.join("bin/tool")).unwrap(), script);
+    let mode = std::fs::metadata(h.join("bin/tool")).unwrap().permissions().mode();
+    assert_ne!(mode & 0o111, 0);
+}
+
+#[test]
 fn plugins_go_to_their_folders() {
     let env = env();
     let lib = Library::default();

@@ -12,8 +12,11 @@ use crate::library::Kind;
 pub struct Contents {
     pub appimages: Vec<PathBuf>,
     pub apks: Vec<PathBuf>,
-    /// ELF executables (not libraries).
+    /// ELF executables (not libraries); if there are none, scripts (files
+    /// starting with `#!`), as some apps ship a launcher script instead.
     pub executables: Vec<PathBuf>,
+    /// Scripts, until `scan` knows whether they count as the executables.
+    scripts: Vec<PathBuf>,
     pub vst3: Vec<PathBuf>,
     pub lv2: Vec<PathBuf>,
     pub clap: Vec<PathBuf>,
@@ -41,6 +44,9 @@ fn is_shared_lib(name: &str) -> bool {
 pub fn scan(root: &Path) -> Contents {
     let mut c = Contents::default();
     walk(root, root, &mut c, 0);
+    if c.executables.is_empty() {
+        c.executables = std::mem::take(&mut c.scripts);
+    }
     for v in [
         &mut c.appimages,
         &mut c.apks,
@@ -123,9 +129,18 @@ fn walk(root: &Path, dir: &Path, c: &mut Contents, depth: usize) {
                     c.executables.push(rel);
                 }
             }
+            _ if is_script(&path) => c.scripts.push(rel),
             _ => {}
         }
     }
+}
+
+/// A script: a file starting with `#!` (archives such as zip don't keep the
+/// executable bit, so that is what tells one apart).
+fn is_script(path: &Path) -> bool {
+    use std::io::Read;
+    let mut h = [0u8; 2];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut h)).is_ok() && &h == b"#!"
 }
 
 /// ELF shared objects have type ET_DYN like position-independent
@@ -181,7 +196,7 @@ fn elf_is_library(path: &Path) -> bool {
     true
 }
 
-/// An executable file: one marked executable, or an ELF program.
+/// An executable file: one marked executable, an ELF program or a script.
 pub fn is_executable_file(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     let Ok(m) = std::fs::symlink_metadata(path) else {
@@ -193,7 +208,7 @@ pub fn is_executable_file(path: &Path) -> bool {
     if m.permissions().mode() & 0o111 != 0 {
         return true;
     }
-    sniff(path) == FileType::Elf && !is_shared_lib(&lower_name(path)) && !elf_is_library(path)
+    is_script(path) || (sniff(path) == FileType::Elf && !is_shared_lib(&lower_name(path)) && !elf_is_library(path))
 }
 
 /// The folder whose bin/ holds an executable, if the package is laid out
@@ -372,5 +387,24 @@ mod tests {
         assert_eq!(c.desktop_files.len(), 1);
         assert_eq!(c.mime_definitions, vec![PathBuf::from("pkg/tool.xml")]);
         assert_eq!(c.images, vec![PathBuf::from("pkg/tool.svg")]);
+        // A script beside an ELF program is not the executable.
+        std::fs::write(r.join("pkg/bin/helper.sh"), "#!/bin/sh\n").unwrap();
+        assert_eq!(scan(r).executables, vec![PathBuf::from("pkg/bin/tool")]);
+    }
+
+    #[test]
+    fn a_launcher_script_is_the_executable() {
+        // As in an Actions artifact holding a self-extracting launcher (a
+        // shell script with the app appended), its executable bit lost to zip.
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path();
+        let mut script = b"#!/bin/sh\nexec electron \"$0\"\nexit\n".to_vec();
+        script.extend_from_slice(&[0, 159, 146, 150, 255]);
+        std::fs::write(r.join("app"), &script).unwrap();
+        std::fs::write(r.join("README"), "not a script").unwrap();
+        let c = scan(r);
+        assert_eq!(c.executables, vec![PathBuf::from("app")]);
+        assert!(is_executable_file(&r.join("app")));
+        assert!(!is_executable_file(&r.join("README")));
     }
 }
