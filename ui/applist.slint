@@ -195,13 +195,6 @@ component DepLine inherits Rectangle {
                 background: Theme.paint;
             }
         }
-        if root.dep.note != "": Text {
-            text: root.dep.note;
-            color: root.dep.note-stands-out ? Theme.warn : Theme.text-faint;
-            font-size: Theme.font-small - 1px;
-            font-weight: Theme.regular;
-            wrap: word-wrap;
-        }
     }
     Tip { text: root.dep.status; hover: hover.has-hover; pressed: false; }
     hover := TouchArea { enabled: root.dep.tone == 4; }
@@ -261,12 +254,36 @@ component AppCard inherits Rectangle {
         HorizontalLayout {
             spacing: 10px;
             horizontal-stretch: 0;
-            VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                for d in root.app.deps: StatusPill {
-                    text: d.status;
-                    tone: d.tone;
+            // Each deployment's note (say, a newer build on its way) just
+            // left of its pill, centred on it. Two columns, so the pills keep
+            // one width; rows of one height, so the note and pill line up.
+            HorizontalLayout {
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    for d in root.app.deps: HorizontalLayout {
+                        height: 22px;
+                        padding-right: d.note != "" ? 8px : 0px;
+                        Text {
+                            text: d.note;
+                            color: d.note-stands-out ? Theme.warn : Theme.text-faint;
+                            font-size: Theme.font-small - 1px;
+                            font-weight: Theme.regular;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            max-width: 280px;
+                            overflow: elide;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    for d in root.app.deps: StatusPill {
+                        height: 22px;
+                        text: d.status;
+                        tone: d.tone;
+                    }
                 }
             }
             VerticalLayout {
