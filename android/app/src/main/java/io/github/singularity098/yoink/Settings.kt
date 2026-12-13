@@ -28,6 +28,16 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("allow_failed", false)
         set(v) = prefs.edit().putBoolean("allow_failed", v).apply()
 
+    /** Check every app for updates when Yoink opens. */
+    var checkOnStart: Boolean
+        get() = prefs.getBoolean("check_on_start", true)
+        set(v) = prefs.edit().putBoolean("check_on_start", v).apply()
+
+    /** The fingerprint of the token whose (read-only) access warning was dismissed; another token warns again. */
+    var tokenWarningDismissed: String
+        get() = prefs.getString("token_warning_dismissed", null).orEmpty()
+        set(v) = prefs.edit().putString("token_warning_dismissed", v).apply()
+
     /** Download every app in a plan before installing any, so the installs come one after another. */
     var downloadFirst: Boolean
         get() = prefs.getBoolean("download_first", false)

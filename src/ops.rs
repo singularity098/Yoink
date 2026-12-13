@@ -416,3 +416,51 @@ mod tests {
         assert!(d.desktop);
     }
 }
+
+/// How many apps are prepared (downloaded) at once with *Simultaneous
+/// downloads* on, as on Android.
+pub const PARALLEL_DOWNLOADS: usize = 3;
+
+/// Runs `f` on every job, `threads` at a time (at least one), and returns
+/// the results in the jobs' order.
+pub fn run_jobs<T: Send, R: Send>(jobs: Vec<T>, threads: usize, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let n = jobs.len();
+    let queue = std::sync::Mutex::new(jobs.into_iter().enumerate());
+    let results = std::sync::Mutex::new((0..n).map(|_| None).collect::<Vec<Option<R>>>());
+    std::thread::scope(|s| {
+        for _ in 0..threads.clamp(1, n.max(1)) {
+            s.spawn(|| loop {
+                // Take the next job, letting go of the queue before running it.
+                let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
+                let Some((i, job)) = next else { break };
+                let r = f(job);
+                results.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
+            });
+        }
+    });
+    results.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect()
+}
+
+#[cfg(test)]
+mod run_jobs_tests {
+    use super::run_jobs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn keeps_order_and_limits_threads() {
+        let running = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let out = run_jobs((0..20).collect(), 3, |i: u64| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(5 * (20 - i)));
+            running.fetch_sub(1, Ordering::SeqCst);
+            i * 2
+        });
+        assert_eq!(out, (0..20).map(|i| i * 2).collect::<Vec<_>>());
+        assert!(most.load(Ordering::SeqCst) <= 3);
+        assert!(most.load(Ordering::SeqCst) > 1);
+        assert_eq!(run_jobs(Vec::<u8>::new(), 3, |x| x), Vec::<u8>::new());
+        assert_eq!(run_jobs(vec![1, 2], 1, |x| x + 1), vec![2, 3]);
+    }
+}

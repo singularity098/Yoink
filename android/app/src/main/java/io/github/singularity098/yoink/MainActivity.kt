@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
                 Installer.confirmations.collect { runCatching { startActivity(it) } }
             }
         }
-        if (savedInstanceState == null && model.apps.isNotEmpty()) model.checkAll()
+        if (savedInstanceState == null && model.checkOnStart && model.apps.isNotEmpty()) model.checkAll()
 
         setContent {
             YoinkTheme(model.theme) {

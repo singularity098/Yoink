@@ -74,6 +74,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         const val DOWNLOADING = "Downloading"
         const val WAITING = "Waiting to download"
         const val DOWNLOADED = "Downloaded, waiting to install"
+        const val ICON_REFRESH = 24 * 60 * 60 * 1000L
     }
 
     private val context get() = getApplication<Application>()
@@ -99,7 +100,15 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         private set
     var hasToken by mutableStateOf(settings.token != null)
         private set
+    /** What GitHub said about the saved token, once checked. */
+    var tokenNote by mutableStateOf("")
+        private set
+    /** A warning about the token's reach, unless dismissed. */
+    var tokenWarning by mutableStateOf<TokenWarning?>(null)
+        private set
     var allowFailed by mutableStateOf(settings.allowFailed)
+        private set
+    var checkOnStart by mutableStateOf(settings.checkOnStart)
         private set
     var downloadFirst by mutableStateOf(settings.downloadFirst)
         private set
@@ -129,6 +138,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         refreshPresent()
         refreshApkFolder()
         staging.deleteRecursively()
+        checkToken()
     }
 
     private fun github(app: AppEntry) = GitHub(app.owner, app.repo, settings.token)
@@ -246,8 +256,11 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         val a = app(id) ?: return null
         busy[id] = Busy("Checking…", checking = true)
         return try {
-            val remote = withContext(Dispatchers.IO) { github(a).resolve(a.channel, a.pattern, settings.allowFailed) }
+            val gh = github(a)
+            val remote = withContext(Dispatchers.IO) { gh.resolve(a.channel, a.pattern, settings.allowFailed) }
             update(id) { it.copy(latest = remote, error = "") }
+            // Following the repository's icon: fetched again at most once a day.
+            if (a.icon != AppEntry.ICON_CUSTOM && System.currentTimeMillis() - a.iconAt > ICON_REFRESH) fetchIcon(id, gh)
             remote
         } catch (e: Exception) {
             update(id) { it.copy(error = e.message ?: e.toString()) }
@@ -255,6 +268,16 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         } finally {
             busy.remove(id)
         }
+    }
+
+    /** Fetches the repository's icon (else the owner's avatar) for app [id]; false if there is none. */
+    private suspend fun fetchIcon(id: String, gh: GitHub): Boolean {
+        val icon = withContext(Dispatchers.IO) { runCatching { gh.icon() }.getOrNull() }
+        if (icon != null) withContext(Dispatchers.IO) {
+            library.iconFile(id).apply { parentFile?.mkdirs(); writeBytes(icon.first) }
+        }
+        update(id) { it.copy(iconAt = System.currentTimeMillis()) } // also redraws with the icon
+        return icon != null
     }
 
     // ------------------------------------------------------------ updating
@@ -539,6 +562,35 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         settings.token = t
         hasToken = settings.token != null
         message = if (hasToken) "Token saved" else "Token removed"
+        checkToken()
+    }
+
+    /** Checks the saved token in the background, for what Options shows about it. */
+    private fun checkToken() {
+        tokenNote = ""
+        tokenWarning = null
+        val token = settings.token ?: return
+        viewModelScope.launch {
+            val c = withContext(Dispatchers.IO) { Token.check(token) }
+            // Only if it is still the token saved.
+            if (settings.token != token) return@launch
+            tokenNote = c.note
+            tokenWarning = c.warning?.takeUnless {
+                it.dismissible && settings.tokenWarningDismissed == Token.fingerprint(token)
+            }
+        }
+    }
+
+    fun dismissTokenWarning() {
+        val token = settings.token ?: return
+        if (tokenWarning?.dismissible != true) return
+        settings.tokenWarningDismissed = Token.fingerprint(token)
+        tokenWarning = null
+    }
+
+    fun changeCheckOnStart(v: Boolean) {
+        checkOnStart = v
+        settings.checkOnStart = v
     }
 
     fun changeAllowFailed(v: Boolean) {
@@ -602,6 +654,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             (a.channel as? Channel.Actions)?.let { e.workflow = it.workflow; e.branch = it.branch }
             e.pattern = a.pattern
             e.keepPattern = true
+            e.iconMode = a.icon
             lookUp(e)
         }
         editor = e
@@ -668,7 +721,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             val changed = existing.channel != e.channel || existing.pattern != e.pattern ||
                 existing.owner != e.owner || existing.repo != e.repo
             existing.copy(
-                owner = e.owner, repo = e.repo, channel = e.channel, pattern = e.pattern.trim(),
+                owner = e.owner, repo = e.repo, channel = e.channel, pattern = e.pattern.trim(), icon = e.iconMode,
                 latest = if (changed) null else existing.latest,
                 innerPattern = if (changed) "" else existing.innerPattern,
                 error = "",
@@ -677,19 +730,24 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             AppEntry(
                 id = UUID.randomUUID().toString(), owner = e.owner, repo = e.repo,
                 name = info.name.ifEmpty { e.repo }, channel = e.channel, pattern = e.pattern.trim(),
+                icon = e.iconMode,
             )
         }
         apps = if (existing != null) apps.map { if (it.id == entry.id) entry else it } else apps + entry
         library.save(apps)
         editor = null
+        val custom = e.customIcon
+        val refetch = e.refetchIcon || existing?.let { it.owner != e.owner || it.repo != e.repo } == true
         viewModelScope.launch {
-            if (!library.iconFile(entry.id).exists()) {
-                withContext(Dispatchers.IO) {
-                    GitHub(entry.owner, entry.repo, settings.token).avatar(info)?.let { bytes ->
-                        library.iconFile(entry.id).apply { parentFile?.mkdirs(); writeBytes(bytes) }
-                    }
+            val file = library.iconFile(entry.id)
+            when {
+                custom != null && e.iconMode == AppEntry.ICON_CUSTOM -> {
+                    withContext(Dispatchers.IO) { file.apply { parentFile?.mkdirs(); writeBytes(custom) } }
+                    apps = apps.toList() // redraw with the icon
                 }
-                apps = apps.toList() // redraw with the icon
+                // Leaving the user's own image, or asked to (From repo), or no icon yet.
+                e.iconMode != AppEntry.ICON_CUSTOM && (refetch || existing?.icon == AppEntry.ICON_CUSTOM || !file.exists()) ->
+                    fetchIcon(entry.id, GitHub(entry.owner, entry.repo, settings.token))
             }
             check(entry.id)
         }
@@ -711,6 +769,12 @@ class Editor(val editingId: String?) {
     var offer by mutableStateOf<Offer?>(null)
     var picked by mutableStateOf<String?>(null)
     var pattern by mutableStateOf("")
+    /** [AppEntry.icon]: which icon to show. */
+    var iconMode by mutableStateOf(AppEntry.ICON_AUTO)
+    /** An image the user chose (for [AppEntry.ICON_CUSTOM]), not yet saved. */
+    var customIcon by mutableStateOf<ByteArray?>(null)
+    /** Fetch the repository's icon again when saving (From repo). */
+    var refetchIcon by mutableStateOf(false)
     /** Editing: keep the saved pattern if the offer still matches it. */
     var keepPattern = false
 

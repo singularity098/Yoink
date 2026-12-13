@@ -103,7 +103,8 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
   - **GitHub**: your token.
   - **Folders**: where each kind of package goes, a folder per app for the
     kept archives, and the KDE Plasma option described below.
-  - **Updates**: check when Yoink starts, use builds from failed runs.
+  - **Updates**: check when Yoink starts, use builds from failed runs, and
+    simultaneous downloads (up to three apps at once when updating several).
   - **Look**: the theme (Iris, Ember, Abyss, Phosphor, Synthwave, Gold
     Leaf, Aurora, Blood Moon, Glacier, Graphite or Oxide), opening Options by
     resting the mouse on the window's edge, allowing only one instance (on
@@ -313,8 +314,15 @@ themes, that deals only in APKs and installs them itself.
   the end. **Simultaneous downloads** (another option) downloads up to three
   at once.
 - **Remove** an app: uninstall it (Android asks), or just stop managing it.
+- **Icons**: an app shows its own icon once installed, and until then the
+  repository's (or the owner's avatar). In the app's edit screen, *Repository's*
+  keeps the repository's icon even once installed, *Choose…* uses an image of your
+  own, and *From repo* fetches the repository's icon again. Unless you chose your
+  own, the repository's icon is fetched again now and then, so it follows the repo.
 - **Options**: the GitHub token (encrypted with a key in the Android
-  Keystore), allowing failed Actions runs, the download options, the *Install unknown apps*
+  Keystore; Options says whether GitHub takes it and warns, as on the desktop,
+  when it can do more than Yoink needs), checking when Yoink opens, allowing
+  failed Actions runs, the download options, the *Install unknown apps*
   permission, the APK folder, and the theme.
 - **APK folder**: pick any folder (shared storage, an SD card, a synced or
   cloud folder) and Yoink also saves each APK it installs there, replacing

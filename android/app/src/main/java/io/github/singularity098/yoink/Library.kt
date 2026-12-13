@@ -53,6 +53,15 @@ data class AppEntry(
     val error: String = "",
     /** An install handed to Android and not yet confirmed (Yoink may be restarted meanwhile). */
     val pending: Installed? = null,
+    /**
+     * Which icon is shown: [ICON_AUTO] the installed app's own (the repository's
+     * icon, or the owner's avatar, until it is installed), [ICON_REPO] the
+     * repository's always, [ICON_CUSTOM] an image the user chose. The first two
+     * follow the repository: its icon is fetched again now and then.
+     */
+    val icon: String = ICON_AUTO,
+    /** When the icon was last fetched from the repository. */
+    val iconAt: Long = 0,
 ) {
     val source get() = "$owner/$repo"
     val web get() = "https://github.com/$owner/$repo"
@@ -65,6 +74,7 @@ data class AppEntry(
         .put("latest", latest?.toJson() ?: JSONObject.NULL)
         .put("error", error)
         .put("pending", pending?.toJson() ?: JSONObject.NULL)
+        .put("icon", icon).put("icon_at", iconAt)
 
     companion object {
         fun fromJson(o: JSONObject) = AppEntry(
@@ -80,7 +90,13 @@ data class AppEntry(
             latest = Remote.fromJson(o.optJSONObject("latest")),
             error = o.optString("error"),
             pending = Installed.fromJson(o.optJSONObject("pending")),
+            icon = o.optString("icon").ifEmpty { ICON_AUTO },
+            iconAt = o.optLong("icon_at"),
         )
+
+        const val ICON_AUTO = "auto"
+        const val ICON_REPO = "repo"
+        const val ICON_CUSTOM = "custom"
     }
 }
 
@@ -104,6 +120,6 @@ class Library(private val file: File) {
         }
     }
 
-    /** Where an app's icon is kept until its APK is installed (the owner's avatar). */
+    /** Where an app's icon image is kept: the repository's, the owner's avatar, or the user's own. */
     fun iconFile(id: String) = File(file.parentFile, "icons/$id.png")
 }

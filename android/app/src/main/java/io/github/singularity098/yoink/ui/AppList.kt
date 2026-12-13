@@ -328,23 +328,26 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
     }
 }
 
-/** The installed app's own icon, or the repository owner's avatar until then. */
+/**
+ * The installed app's own icon, or the repository's (or the owner's avatar)
+ * until then; the repository's or the user's own image when the app is set so.
+ */
 @Composable
-private fun AppIcon(model: YoinkModel, app: AppEntry, installed: Boolean) {
+fun AppIcon(model: YoinkModel, app: AppEntry, installed: Boolean, size: androidx.compose.ui.unit.Dp = 48.dp) {
     val context = LocalContext.current
     val iconFile = model.iconFile(app.id)
     val bitmap: ImageBitmap? = remember(app.packageName, installed, iconFile.exists(), model.apps) {
-        val fromPackage = if (installed) runCatching {
+        val fromPackage = if (installed && app.icon == AppEntry.ICON_AUTO) runCatching {
             drawableBitmap(context.packageManager.getApplicationIcon(app.packageName), 144)
         }.getOrNull() else null
         fromPackage ?: runCatching { BitmapFactory.decodeFile(iconFile.path)?.asImageBitmap() }.getOrNull()
     }
     val shape = RoundedCornerShape(12.dp)
     if (bitmap != null) {
-        Image(bitmap, null, Modifier.size(48.dp).clip(shape))
+        Image(bitmap, null, Modifier.size(size).clip(shape))
     } else {
         Box(
-            Modifier.size(48.dp).clip(shape).background(Palette.surface).border(1.dp, Palette.borderStrong, shape),
+            Modifier.size(size).clip(shape).background(Palette.surface).border(1.dp, Palette.borderStrong, shape),
             contentAlignment = Alignment.Center,
         ) {
             Text(app.name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = LocalLook.current.paintB)

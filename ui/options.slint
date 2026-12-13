@@ -26,11 +26,12 @@ export global Prefs {
 
     in property <bool> check-on-startup;
     in property <bool> allow-failed;
+    in property <bool> parallel-downloads;
     in property <bool> hover-opens;
     in property <bool> native-wayland;
     in property <bool> single-instance;
     in property <bool> app-subdirs;
-    // By id: check-on-startup, allow-failed, hover-opens, native-wayland,
+    // By id: check-on-startup, allow-failed, parallel-downloads, hover-opens, native-wayland,
     // single-instance, app-subdirs.
     callback set-flag(string, bool);
 
@@ -272,6 +273,14 @@ export component OptionsPanel inherits Rectangle {
                         Toggle {
                             checked: Prefs.allow-failed;
                             toggled(v) => { root.interacted(); Prefs.set-flag("allow-failed", v); }
+                        }
+                    }
+                    SettingRow {
+                        label: "Simultaneous downloads";
+                        detail: "When updating several apps, download up to 3 at once instead of one after another.";
+                        Toggle {
+                            checked: Prefs.parallel-downloads;
+                            toggled(v) => { root.interacted(); Prefs.set-flag("parallel-downloads", v); }
                         }
                     }
                 }

@@ -985,13 +985,11 @@ impl App {
         let allow_failed = self.settings.allow_failed_runs;
         let dirs = self.settings.dirs.clone();
         let library = self.library.clone();
+        let threads = if self.settings.parallel_downloads { crate::ops::PARALLEL_DOWNLOADS } else { 1 };
         std::thread::spawn(move || {
-            let mut ready = Vec::new();
-            let mut picks = Vec::new();
-            let mut failed = Vec::new();
-            for (app, dep, remote) in jobs {
+            let results = crate::ops::run_jobs(jobs, threads, |(app, dep, remote)| {
                 if cancel.load(Ordering::Relaxed) {
-                    break;
+                    return None;
                 }
                 let (app_id, dep_id) = (app.id.clone(), dep.id.clone());
                 let set_working = |text: String, progress: Option<f32>| {
@@ -1036,11 +1034,17 @@ impl App {
                         Step::LookingInside => set_working(format!("{name}: looking inside…"), None),
                     },
                 );
+                Some((app_id, dep_id, result))
+            });
+            let mut ready = Vec::new();
+            let mut picks = Vec::new();
+            let mut failed = Vec::new();
+            for (app_id, dep_id, result) in results.into_iter().flatten() {
                 match result {
                     Ok(Prep::Ready(t)) => ready.push(*t),
                     Ok(Prep::NeedPick(p)) => picks.push(p),
                     Ok(Prep::UpToDate) => {}
-                    Err(e) => failed.push((app_id.clone(), dep_id.clone(), chain(&e))),
+                    Err(e) => failed.push((app_id, dep_id, chain(&e))),
                 }
             }
             let cancelled = cancel.load(Ordering::Relaxed);
@@ -2104,6 +2108,7 @@ impl App {
         );
         p.set_check_on_startup(self.settings.check_on_startup);
         p.set_allow_failed(self.settings.allow_failed_runs);
+        p.set_parallel_downloads(self.settings.parallel_downloads);
         p.set_hover_opens(self.settings.hover_opens);
         p.set_native_wayland(self.settings.native_wayland);
         p.set_single_instance(self.settings.single_instance);
@@ -2192,6 +2197,7 @@ impl App {
                 self.status.clear();
                 self.refresh_rows();
             }
+            "parallel-downloads" => self.settings.parallel_downloads = v,
             "hover-opens" => {
                 self.settings.hover_opens = v;
                 self.ui().set_hover_opens(v);

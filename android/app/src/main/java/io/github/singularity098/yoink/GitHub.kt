@@ -271,6 +271,37 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
         return runCatching { Http.getBytes("${info.avatarUrl}${sep}s=192", "image/*", token, 2_000_000) }.getOrNull()
     }
 
+    /**
+     * The app's icon from the repository (src/forge/github.rs `repo_icon`): the
+     * likeliest image file by name and place, preferring an about square one
+     * among the best few. PNGs only: Android can't draw an SVG from a file.
+     */
+    fun repoIcon(branch: String): ByteArray? {
+        val tree = Http.getJson(api("/git/trees/${enc(branch)}?recursive=1"), token).optJSONArray("tree").objects()
+        val lowerRepo = repo.lowercase()
+        val cands = tree
+            .filter { it.optString("type") == "blob" && it.optLong("size", 0) <= 600_000 }
+            .mapNotNull { e -> iconScore(e.optString("path"), lowerRepo)?.let { it to e.optString("path") } }
+            .sortedWith(compareByDescending<Pair<Int, String>> { it.first }.thenBy { it.second.length })
+        var fallback: ByteArray? = null
+        for ((_, path) in cands.take(5)) {
+            val url = api("/contents/${path.split('/').joinToString("/") { enc(it) }}?ref=${enc(branch)}")
+            val bytes = runCatching { Http.getBytes(url, "application/vnd.github.raw", token, 1_000_000) }.getOrNull() ?: continue
+            val aspect = pngAspect(bytes) ?: continue
+            if (aspect <= 1.3) return bytes
+            if (fallback == null) fallback = bytes
+        }
+        return fallback
+    }
+
+    /** The repository's icon, else the owner's avatar: the bytes and [AppEntry.ICON_REPO] or "avatar". */
+    fun icon(): Pair<ByteArray, String>? {
+        val r = runCatching { repoJson() }.getOrNull() ?: return null
+        runCatching { repoIcon(r.optString("default_branch").ifEmpty { "HEAD" }) }.getOrNull()?.let { return it to AppEntry.ICON_REPO }
+        val avatar = r.optJSONObject("owner")?.optString("avatar_url").orEmpty()
+        return avatar(RepoInfo("", "", "", avatar, emptyList()))?.let { it to "avatar" }
+    }
+
     fun download(remote: Remote, dest: java.io.File, cancelled: () -> Boolean, progress: (Long, Long) -> Unit) {
         if (remote.needsToken && token.isNullOrEmpty()) {
             throw IOException("GitHub only lets Actions builds be downloaded with a token: add one in Options")
@@ -288,6 +319,43 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
             branch.isEmpty() -> " of $workflow on the default branch"
             workflow.isEmpty() -> " on $branch"
             else -> " of $workflow on $branch"
+        }
+
+        /** How likely a repository file is to be the app's icon (null: not one). As src/forge/github.rs, PNGs only. */
+        fun iconScore(path: String, repo: String): Int? {
+            val lower = path.lowercase()
+            val file = lower.substringAfterLast('/')
+            if (!file.endsWith(".png")) return null
+            val stem = file.removeSuffix(".png")
+            val bad = listOf(
+                "test", "node_modules", "screenshot", "example", "vendor", "third_party", "thirdparty",
+                "external", "deps/", "submodule", "badge", "banner", "button", "/fonts/", "emoji",
+            )
+            if (bad.any { it in lower }) return null
+            var score = 20 + when {
+                stem == "$repo-icon" || stem == "${repo}_icon" -> 65
+                stem == repo -> 60
+                listOf("icon", "logo", "mark", "symbol").any { it in stem } -> 40
+                repo in stem && repo.length >= 3 -> 25
+                else -> return null
+            }
+            if ("icon" in lower && "hicolor" in lower) score += 5
+            if (listOf("512", "256", "scalable").any { it in lower }) score += 8
+            if ("16x16" in lower || "32x32" in lower || "small" in lower) score -= 20
+            if ("assets/" in lower || "resources/" in lower || "icons/" in lower) score += 5
+            // Shallower paths first.
+            score -= 3 * lower.count { it == '/' }
+            return score
+        }
+
+        /** A PNG's longer side over its shorter, from its header (null: not a PNG). */
+        fun pngAspect(b: ByteArray): Double? {
+            val sig = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 13, 10, 26, 10)
+            if (b.size < 24 || !b.copyOfRange(0, 8).contentEquals(sig)) return null
+            fun n(i: Int) = ((b[i].toLong() and 0xff) shl 24 or ((b[i + 1].toLong() and 0xff) shl 16) or
+                ((b[i + 2].toLong() and 0xff) shl 8) or (b[i + 3].toLong() and 0xff)).toDouble()
+            val w = n(16); val h = n(20)
+            return if (w > 0 && h > 0) maxOf(w, h) / minOf(w, h) else null
         }
 
         fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")

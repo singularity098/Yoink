@@ -75,6 +75,18 @@ fun OptionsScreen(model: YoinkModel, padding: PaddingValues, onBack: () -> Unit)
                         Spacer1()
                         BigButton("Remove", onClick = { model.setToken(null) })
                     }
+                    if (model.tokenNote.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Dim(model.tokenNote)
+                    }
+                    model.tokenWarning?.let { w ->
+                        Spacer(Modifier.height(8.dp))
+                        Dim(w.text, color = Palette.warn)
+                        if (w.dismissible) {
+                            Spacer(Modifier.height(8.dp))
+                            BigButton("Dismiss", onClick = { model.dismissTokenWarning() })
+                        }
+                    }
                 } else {
                     Field(
                         value = token,
@@ -91,8 +103,14 @@ fun OptionsScreen(model: YoinkModel, padding: PaddingValues, onBack: () -> Unit)
                 }
             }
 
-            SectionTitle("Actions builds")
+            SectionTitle("Updates")
             Panel {
+                SwitchRow(
+                    "Check when Yoink opens",
+                    "Look for new builds of every app each time Yoink starts.",
+                    model.checkOnStart,
+                ) { model.changeCheckOnStart(it) }
+                Spacer(Modifier.height(12.dp))
                 SwitchRow(
                     "Allow failed runs",
                     "Take a build from a run that failed (another platform's job, say) when it has the file.",

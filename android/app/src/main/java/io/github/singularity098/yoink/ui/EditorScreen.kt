@@ -1,5 +1,10 @@
 package io.github.singularity098.yoink.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,13 +35,17 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.singularity098.yoink.AppEntry
 import io.github.singularity098.yoink.Editor
 import io.github.singularity098.yoink.Pattern
 import io.github.singularity098.yoink.YoinkModel
@@ -102,6 +112,8 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                         keyboardActions = KeyboardActions(onDone = { model.loadOffer(e) }),
                     )
                 }
+
+                IconSection(model, e)
 
                 e.offer?.let { offer ->
                     SectionTitle("Files in ${offer.version}")
@@ -183,4 +195,65 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
             )
         }
     }
+}
+
+/** The app's icon: its own once installed, the repository's, or an image of the user's (the desktop's Choose… / From repo). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IconSection(model: YoinkModel, e: Editor) {
+    val context = LocalContext.current
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val bytes = runCatching { scaledIcon(context, uri) }.getOrNull()
+        if (bytes == null) {
+            model.message = "That image couldn't be read"
+        } else {
+            e.customIcon = bytes
+            e.iconMode = AppEntry.ICON_CUSTOM
+        }
+    }
+    SectionTitle("Icon")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val preview = remember(e.customIcon) {
+            e.customIcon?.let { b -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull() }
+        }
+        val existing = e.editingId?.let { model.app(it) }
+        when {
+            preview != null && e.iconMode == AppEntry.ICON_CUSTOM ->
+                Image(preview, null, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)))
+            existing != null -> AppIcon(model, existing.copy(icon = e.iconMode), model.present[existing.packageName] != null)
+        }
+        if (preview != null || existing != null) Spacer(Modifier.width(12.dp))
+        Dim(
+            when (e.iconMode) {
+                AppEntry.ICON_CUSTOM -> "Your own image."
+                AppEntry.ICON_REPO -> "The repository's icon (the owner's avatar if it has none), kept in step with it."
+                else -> "The app's own icon once installed; until then the repository's (or the owner's avatar)."
+            },
+            modifier = Modifier.weight(1f),
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("App's own", e.iconMode == AppEntry.ICON_AUTO, onClick = { e.iconMode = AppEntry.ICON_AUTO })
+        Chip("Repository's", e.iconMode == AppEntry.ICON_REPO, onClick = { e.iconMode = AppEntry.ICON_REPO })
+        Chip("Choose…", e.iconMode == AppEntry.ICON_CUSTOM, onClick = { runCatching { choose.launch("image/*") } })
+        if (e.editingId != null && e.iconMode != AppEntry.ICON_CUSTOM) {
+            Chip("From repo", e.refetchIcon, onClick = { e.refetchIcon = !e.refetchIcon })
+        }
+    }
+    if (e.refetchIcon && e.iconMode != AppEntry.ICON_CUSTOM) {
+        Spacer(Modifier.height(6.dp))
+        Dim("The repository's icon is fetched again when you save.")
+    }
+}
+
+/** The picked image as a PNG of at most 256 pixels a side (null: not an image). */
+private fun scaledIcon(context: android.content.Context, uri: android.net.Uri): ByteArray? {
+    val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
+    val scale = minOf(1f, 256f / maxOf(bitmap.width, bitmap.height))
+    val scaled = if (scale < 1f) {
+        Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+    } else bitmap
+    return java.io.ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
 }

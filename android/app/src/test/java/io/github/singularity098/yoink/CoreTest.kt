@@ -128,4 +128,33 @@ class CoreTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun tokenWarnings() {
+        assertNull(Token.warning("", null))
+        val w = Token.warning("repo, workflow", null)!!
+        assertFalse(w.dismissible)
+        assertTrue("repo, workflow" in w.text)
+        assertTrue(Token.warning("read:org, read:user", null)!!.dismissible)
+        assertNull(Token.warning(null, false))
+        assertNull(Token.warning(null, null))
+        assertTrue(Token.warning(null, true)!!.dismissible)
+        assertEquals(16, Token.fingerprint("abc").length)
+        assertEquals(Token.fingerprint("abc"), Token.fingerprint(" abc\n"))
+        assertFalse(Token.fingerprint("abc") == Token.fingerprint("abd"))
+    }
+
+    @Test
+    fun iconScores() {
+        assertTrue(GitHub.iconScore("assets/chippy-icon.png", "chippy") != null)
+        assertNull(GitHub.iconScore("assets/chippy-icon.svg", "chippy")) // Android can't draw SVG files
+        assertNull(GitHub.iconScore("README.md", "chippy"))
+        assertNull(GitHub.iconScore("tests/icon.png", "chippy"))
+        assertTrue(GitHub.iconScore("assets/chippy-icon.png", "chippy")!! > GitHub.iconScore("docs/img/random-logo.png", "chippy")!!)
+        assertTrue(GitHub.iconScore("icons/256x256/logo.png", "x")!! > GitHub.iconScore("icons/16x16/logo.png", "x")!!)
+        val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 13, 10, 26, 10, 0, 0, 0, 13,
+            'I'.code.toByte(), 'H'.code.toByte(), 'D'.code.toByte(), 'R'.code.toByte(), 0, 0, 4, 0xC3.toByte(), 0, 0, 1, 0x40)
+        assertTrue(GitHub.pngAspect(png)!! > 3.0)
+        assertNull(GitHub.pngAspect("<svg>".toByteArray()))
+    }
 }
