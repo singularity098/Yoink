@@ -28,6 +28,21 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("allow_failed", false)
         set(v) = prefs.edit().putBoolean("allow_failed", v).apply()
 
+    /** Download every app in a plan before installing any, so the installs come one after another. */
+    var downloadFirst: Boolean
+        get() = prefs.getBoolean("download_first", false)
+        set(v) = prefs.edit().putBoolean("download_first", v).apply()
+
+    /** Download several apps at once. */
+    var parallelDownloads: Boolean
+        get() = prefs.getBoolean("parallel_downloads", false)
+        set(v) = prefs.edit().putBoolean("parallel_downloads", v).apply()
+
+    /** Whether Yoink has asked for the notifications permission (Android 13+), to ask once. */
+    var askedNotifications: Boolean
+        get() = prefs.getBoolean("asked_notifications", false)
+        set(v) = prefs.edit().putBoolean("asked_notifications", v).apply()
+
     /** The order of the list: one of [Sort]'s keys. */
     var sort: String
         get() = prefs.getString("sort", null) ?: Sort.Added.key

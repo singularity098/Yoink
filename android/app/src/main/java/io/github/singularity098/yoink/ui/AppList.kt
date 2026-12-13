@@ -312,7 +312,7 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
                     val label = if (busy.total > 0) "${busy.label} · ${formatSize(busy.done)} of ${formatSize(busy.total)}" else busy.label
                     Dim(label, maxLines = 1)
                     Spacer(Modifier.height(6.dp))
-                    Meter(if (busy.total > 0) busy.done.toFloat() / busy.total else null)
+                    Meter(if (busy.total > 0) busy.done.toFloat() / busy.total else if (busy.waiting) 0f else null)
                 }
                 if (busy.cancellable) RoundIconButton(Icons.Default.Close, "Cancel", { model.cancel(app.id) })
             }

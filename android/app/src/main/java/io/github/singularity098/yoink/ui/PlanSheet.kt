@@ -1,5 +1,7 @@
 package io.github.singularity098.yoink.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +33,11 @@ import io.github.singularity098.yoink.YoinkModel
 @Composable
 fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
     val look = LocalLook.current
+    // Asked once, as the first plan is applied: for the progress notification while
+    // Yoink is in the background. Installing goes ahead whatever the answer.
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        model.apply()
+    }
     ModalBottomSheet(
         onDismissRequest = { model.dismissPlan() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -74,7 +81,13 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
             Dim("Android checks the signature and refuses an APK signed by someone else, or an older version.")
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BigButton("Cancel", onClick = { model.dismissPlan() }, modifier = Modifier.weight(1f))
-                BigButton("Install", primary = true, enabled = model.canInstall, onClick = { model.apply() }, modifier = Modifier.weight(1f))
+                BigButton("Install", primary = true, enabled = model.canInstall, onClick = {
+                    if (model.shouldAskNotifications) {
+                        model.notificationsAsked()
+                        val asked = runCatching { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+                        if (asked.isFailure) model.apply()
+                    } else model.apply()
+                }, modifier = Modifier.weight(1f))
             }
         }
     }

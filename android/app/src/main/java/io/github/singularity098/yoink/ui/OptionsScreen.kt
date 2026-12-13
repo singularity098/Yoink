@@ -93,24 +93,27 @@ fun OptionsScreen(model: YoinkModel, padding: PaddingValues, onBack: () -> Unit)
 
             SectionTitle("Actions builds")
             Panel {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Allow failed runs", style = MaterialTheme.typography.bodyMedium)
-                        Dim("Take a build from a run that failed (another platform's job, say) when it has the file.")
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Switch(
-                        checked = model.allowFailed,
-                        onCheckedChange = { model.changeAllowFailed(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = look.paintB,
-                            checkedThumbColor = Palette.onPaint,
-                            uncheckedTrackColor = Palette.track,
-                            uncheckedBorderColor = Palette.borderStrong,
-                            uncheckedThumbColor = look.textDim,
-                        ),
-                    )
-                }
+                SwitchRow(
+                    "Allow failed runs",
+                    "Take a build from a run that failed (another platform's job, say) when it has the file.",
+                    model.allowFailed,
+                ) { model.changeAllowFailed(it) }
+            }
+
+            SectionTitle("Downloading")
+            Panel {
+                SwitchRow(
+                    "Download all first",
+                    "When updating several apps, download them all before installing any, so the installs " +
+                        "(and Android's confirmations) come one after another at the end.",
+                    model.downloadFirst,
+                ) { model.changeDownloadFirst(it) }
+                Spacer(Modifier.height(12.dp))
+                SwitchRow(
+                    "Simultaneous downloads",
+                    "Download up to 3 apps at once instead of one after another.",
+                    model.parallelDownloads,
+                ) { model.changeParallelDownloads(it) }
             }
 
             SectionTitle("Installing")
@@ -183,5 +186,28 @@ fun OptionsScreen(model: YoinkModel, padding: PaddingValues, onBack: () -> Unit)
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val look = LocalLook.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Dim(text)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = look.paintB,
+                checkedThumbColor = Palette.onPaint,
+                uncheckedTrackColor = Palette.track,
+                uncheckedBorderColor = Palette.borderStrong,
+                uncheckedThumbColor = look.textDim,
+            ),
+        )
     }
 }

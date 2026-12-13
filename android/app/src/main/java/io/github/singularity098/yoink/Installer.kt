@@ -7,8 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -16,6 +16,10 @@ import java.util.concurrent.ConcurrentHashMap
  * Installs APKs with Android's PackageInstaller. Android shows its own
  * confirmation (except for updates of apps Yoink installed, on Android 12
  * and newer); the outcome comes back to [InstallReceiver].
+ *
+ * Android won't let an app in the background open its confirmation, so
+ * while Yoink isn't on screen a confirmation waits for the user to come
+ * back, and a notification asks them to.
  */
 object Installer {
     sealed class Outcome {
@@ -25,12 +29,16 @@ object Installer {
 
     private const val ACTION = "io.github.singularity098.yoink.INSTALL_STATUS"
     private val waiting = ConcurrentHashMap<Int, CompletableDeferred<Outcome>>()
+    private val names = ConcurrentHashMap<Int, String>()
 
-    /** Android's confirmation screens, for the activity to show. */
-    private val _confirmations = MutableSharedFlow<Intent>(extraBufferCapacity = 4)
-    val confirmations = _confirmations.asSharedFlow()
+    /** Android's confirmation screens, kept until the activity is on screen to show them. */
+    private val _confirmations = Channel<Intent>(Channel.UNLIMITED)
+    val confirmations = _confirmations.receiveAsFlow()
 
-    suspend fun install(context: Context, apk: File, packageName: String): Outcome {
+    /** Whether Yoink's activity is on screen (started); set by it. */
+    @Volatile var onScreen = false
+
+    suspend fun install(context: Context, apk: File, packageName: String, appName: String): Outcome {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(packageName)
@@ -42,6 +50,7 @@ object Installer {
         val id = installer.createSession(params)
         val done = CompletableDeferred<Outcome>()
         waiting[id] = done
+        names[id] = appName
         try {
             installer.openSession(id).use { session ->
                 session.openWrite("base.apk", 0, apk.length()).use { out ->
@@ -56,10 +65,15 @@ object Installer {
             }
         } catch (e: Exception) {
             waiting.remove(id)
+            names.remove(id)
             runCatching { installer.abandonSession(id) }
             return Outcome.Failure("could not hand the APK to Android: ${e.message}")
         }
-        return done.await()
+        try {
+            return done.await()
+        } finally {
+            names.remove(id)
+        }
     }
 
     internal fun onStatus(context: Context, intent: Intent) {
@@ -71,11 +85,8 @@ object Installer {
                 val confirm = (if (Build.VERSION.SDK_INT >= 33)
                     intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 else intent.getParcelableExtra(Intent.EXTRA_INTENT)) ?: return
-                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                // The activity shows it; if it isn't listening, start it from here.
-                if (!_confirmations.tryEmit(confirm) || _confirmations.subscriptionCount.value == 0) {
-                    runCatching { context.startActivity(confirm) }
-                }
+                _confirmations.trySend(confirm)
+                if (!onScreen) WorkService.askToConfirm(context, names[id])
             }
             PackageInstaller.STATUS_SUCCESS -> waiting.remove(id)?.complete(Outcome.Success)
             else -> {

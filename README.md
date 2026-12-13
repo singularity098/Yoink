@@ -304,9 +304,17 @@ themes, that deals only in APKs and installs them itself.
   updates of apps Yoink installed go through without asking. Android refuses
   an older version, or an APK signed with a different key than the
   installed app.
+- **Downloads go on in the background**: switch to another app and Yoink
+  keeps downloading and installing, with a notification showing the
+  progress. An install that needs confirming waits for you to come back,
+  and a notification says so.
+- **Download all first** (an option): when updating several apps, download
+  them all before installing any, so the installs come one after another at
+  the end. **Simultaneous downloads** (another option) downloads up to three
+  at once.
 - **Remove** an app: uninstall it (Android asks), or just stop managing it.
 - **Options**: the GitHub token (encrypted with a key in the Android
-  Keystore), allowing failed Actions runs, the *Install unknown apps*
+  Keystore), allowing failed Actions runs, the download options, the *Install unknown apps*
   permission, the APK folder, and the theme.
 - **APK folder**: pick any folder (shared storage, an SD card, a synced or
   cloud folder) and Yoink also saves each APK it installs there, replacing

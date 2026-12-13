@@ -10,6 +10,12 @@
     <!-- Which version of each managed app is installed: the packages are
          whatever the user adds, so they can't be listed in <queries>. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Going on downloading and installing when the user switches to another
+         app: Android freezes apps in the background otherwise. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- The progress notification, and asking to confirm an install. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -33,5 +39,10 @@
         <receiver
             android:name=".InstallReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".WorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

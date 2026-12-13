@@ -33,6 +33,8 @@ data class Busy(
     val cancellable: Boolean = false,
     /** Only looking for a newer version: shown in the badge, without changing the card's layout. */
     val checking: Boolean = false,
+    /** Waiting its turn (to download, or to install): no moving progress bar. */
+    val waiting: Boolean = false,
 )
 
 /** The installed package, as Android reports it. */
@@ -40,6 +42,15 @@ data class Present(val versionName: String, val versionCode: Long, val lastUpdat
 
 /** One app in a plan: what will be downloaded and installed. */
 data class PlanItem(val app: AppEntry, val remote: Remote, val reinstall: Boolean)
+
+/** A build downloaded and checked, waiting its turn to be installed. */
+internal class Fetched(
+    val apk: File,
+    val info: PackageInfo,
+    val label: String?,
+    val record: Installed,
+    val notes: String,
+)
 
 enum class Status { NotInstalled, UpdateAvailable, UpToDate, Unknown }
 
@@ -57,6 +68,14 @@ enum class Sort(val key: String, val label: String) {
 }
 
 class YoinkModel(app: Application) : AndroidViewModel(app) {
+    private companion object {
+        /** How many downloads run at once with [parallelDownloads] on. */
+        const val PARALLEL = 3
+        const val DOWNLOADING = "Downloading"
+        const val WAITING = "Waiting to download"
+        const val DOWNLOADED = "Downloaded, waiting to install"
+    }
+
     private val context get() = getApplication<Application>()
     private val pm: PackageManager get() = context.packageManager
     val settings = Settings(app)
@@ -81,6 +100,10 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     var hasToken by mutableStateOf(settings.token != null)
         private set
     var allowFailed by mutableStateOf(settings.allowFailed)
+        private set
+    var downloadFirst by mutableStateOf(settings.downloadFirst)
+        private set
+    var parallelDownloads by mutableStateOf(settings.parallelDownloads)
         private set
     var sort by mutableStateOf(Sort.of(settings.sort))
         private set
@@ -259,17 +282,46 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         plan = null
     }
 
+    /** Whether to ask for the notifications permission before applying a plan (Android 13+, asked once). */
+    val shouldAskNotifications: Boolean
+        get() = Build.VERSION.SDK_INT >= 33 && !settings.askedNotifications &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+
+    fun notificationsAsked() {
+        settings.askedNotifications = true
+    }
+
+    /**
+     * Downloads and installs the plan. Downloads run one at a time, or
+     * [PARALLEL] at once; each build is installed, in the plan's order, once
+     * it is downloaded, or once all of them are ([downloadFirst]), so the
+     * installs come one after another. A foreground service keeps it going
+     * while the user is in another app.
+     */
     fun apply() {
         val items = plan ?: return
         plan = null
         viewModelScope.launch {
             installLock.withLock {
-                var done = 0
-                for (item in items) {
-                    if (install(item)) done++
+                WorkService.start(context)
+                try {
+                    for (item in items) {
+                        cancelled.remove(item.app.id)
+                        busy[item.app.id] = Busy(WAITING, cancellable = true, waiting = true)
+                    }
+                    val limit = Semaphore(if (settings.parallelDownloads) PARALLEL else 1)
+                    val downloads = items.map { item -> async { limit.withPermit { fetch(item) } } }
+                    if (settings.downloadFirst) downloads.awaitAll()
+                    var done = 0
+                    for ((item, download) in items.zip(downloads)) {
+                        val fetched = download.await() ?: continue
+                        if (install(item, fetched)) done++
+                    }
+                    refreshPresent()
+                    if (items.size > 1) message = "$done of ${items.size} installed"
+                } finally {
+                    WorkService.stop(context)
                 }
-                refreshPresent()
-                if (items.size > 1) message = "$done of ${items.size} installed"
             }
         }
     }
@@ -278,24 +330,51 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         cancelled += id
     }
 
-    /** Downloads, checks and installs one build. */
-    private suspend fun install(item: PlanItem): Boolean {
+    /** What the work notification says, from what the apps are doing. */
+    private fun showProgress() {
+        val now = busy.filterValues { !it.checking }
+        val downloading = now.values.filter { it.label == DOWNLOADING }
+        if (downloading.isNotEmpty()) {
+            val what = if (downloading.size == 1) {
+                "Downloading ${now.entries.first { it.value.label == DOWNLOADING }.key.let { app(it)?.name }}"
+            } else "Downloading ${downloading.size} apps"
+            val total = if (downloading.all { it.total > 0 }) downloading.sumOf { it.total } else -1
+            WorkService.show(context, what, downloading.sumOf { it.done }, total)
+            return
+        }
+        val (id, b) = now.entries.firstOrNull { !it.value.waiting }
+            ?.toPair() ?: now.entries.firstOrNull()?.toPair() ?: return
+        WorkService.show(context, "${app(id)?.name ?: "Yoink"}: ${b.label.removeSuffix("…")}")
+    }
+
+    private fun setBusy(id: String, b: Busy) {
+        busy[id] = b
+        showProgress()
+    }
+
+    private fun clearBusy(id: String) {
+        busy.remove(id)
+        showProgress()
+    }
+
+    /** Downloads and checks one build; null if it failed or was cancelled (the error is shown). */
+    private suspend fun fetch(item: PlanItem): Fetched? {
         val id = item.app.id
-        val a = app(id) ?: return false
+        val a = app(id) ?: return null.also { clearBusy(id) }
         val remote = item.remote
         val dir = File(staging, id)
-        cancelled.remove(id)
         try {
-            busy[id] = Busy("Downloading", 0, remote.size, cancellable = true)
+            if (id in cancelled) throw CancelledError()
+            setBusy(id, Busy(DOWNLOADING, 0, remote.size, cancellable = true))
             val gh = github(a)
             val file = File(dir, remote.fileName)
             withContext(Dispatchers.IO) {
                 dir.deleteRecursively()
                 gh.download(remote, file, { id in cancelled }) { done, total ->
-                    busy[id] = Busy("Downloading", done, if (total > 0) total else remote.size, cancellable = true)
+                    setBusy(id, Busy(DOWNLOADING, done, if (total > 0) total else remote.size, cancellable = true))
                 }
             }
-            busy[id] = Busy("Checking the download…")
+            setBusy(id, Busy("Checking the download…"))
             val checksumNote = withContext(Dispatchers.IO) { verify(gh, remote, file) }
             val (apk, inner) = withContext(Dispatchers.IO) {
                 if (remote.fileName.lowercase().endsWith(".apk")) file to null else Apk.extract(file, a.innerPattern, abis)
@@ -327,15 +406,36 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
                     packageName = pkg,
                     name = label?.takeIf(String::isNotBlank) ?: it.name,
                     innerPattern = inner?.let { n -> it.innerPattern.ifEmpty { Pattern.derive(n) } } ?: it.innerPattern,
-                    pending = record,
                 )
             }
             val savedNote = saveCopy(id, apk)
-            busy[id] = Busy("Installing…")
-            when (val outcome = Installer.install(context, apk, pkg)) {
+            setBusy(id, Busy(DOWNLOADED, cancellable = true, waiting = true))
+            return Fetched(apk, info, label, record, checksumNote + savedNote)
+        } catch (e: CancelledError) {
+            message = "${a.name}: cancelled"
+        } catch (e: Exception) {
+            val text = e.message ?: e.toString()
+            update(id) { it.copy(error = text) }
+            message = "${a.name}: $text"
+        }
+        clearBusy(id)
+        withContext(Dispatchers.IO) { dir.deleteRecursively() }
+        return null
+    }
+
+    /** Installs one downloaded build. */
+    private suspend fun install(item: PlanItem, fetched: Fetched): Boolean {
+        val id = item.app.id
+        val a = app(id) ?: return false.also { clearBusy(id) }
+        val name = fetched.label ?: a.name
+        try {
+            if (id in cancelled) throw CancelledError()
+            update(id) { it.copy(pending = fetched.record) }
+            setBusy(id, Busy("Installing…"))
+            when (val outcome = Installer.install(context, fetched.apk, fetched.info.packageName, name)) {
                 is Installer.Outcome.Success -> {
-                    update(id) { it.copy(installed = record, pending = null, error = "") }
-                    message = "${label ?: a.name} ${info.versionName.orEmpty()} installed$checksumNote$savedNote"
+                    update(id) { it.copy(installed = fetched.record, pending = null, error = "") }
+                    message = "$name ${fetched.info.versionName.orEmpty()} installed${fetched.notes}"
                     return true
                 }
                 is Installer.Outcome.Failure -> {
@@ -352,8 +452,8 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             message = "${a.name}: $text"
             return false
         } finally {
-            busy.remove(id)
-            withContext(Dispatchers.IO) { dir.deleteRecursively() }
+            clearBusy(id)
+            withContext(Dispatchers.IO) { File(staging, id).deleteRecursively() }
             refreshPresent()
         }
     }
@@ -364,7 +464,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun saveCopy(id: String, apk: File): String {
         val tree = settings.apkFolder?.let(Uri::parse) ?: return ""
-        busy[id] = Busy("Saving the APK…")
+        setBusy(id, Busy("Saving the APK…"))
         return withContext(Dispatchers.IO) {
             try {
                 if (!ApkFolder.usable(context, tree)) throw IOException("Yoink no longer has access to the folder")
@@ -444,6 +544,16 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     fun changeAllowFailed(v: Boolean) {
         allowFailed = v
         settings.allowFailed = v
+    }
+
+    fun changeDownloadFirst(v: Boolean) {
+        downloadFirst = v
+        settings.downloadFirst = v
+    }
+
+    fun changeParallelDownloads(v: Boolean) {
+        parallelDownloads = v
+        settings.parallelDownloads = v
     }
 
     fun refreshApkFolder() {

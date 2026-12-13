@@ -34,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.singularity098.yoink.ui.AppListScreen
 import io.github.singularity098.yoink.ui.EditorScreen
 import io.github.singularity098.yoink.ui.LocalLook
@@ -50,9 +52,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Android's install confirmations, shown over Yoink.
+        // Android's install confirmations, shown over Yoink; those that came while
+        // Yoink was in the background wait for it to be back on screen.
         lifecycleScope.launch {
-            Installer.confirmations.collect { runCatching { startActivity(it) } }
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Installer.confirmations.collect { runCatching { startActivity(it) } }
+            }
         }
         if (savedInstanceState == null && model.apps.isNotEmpty()) model.checkAll()
 
@@ -109,6 +114,17 @@ class MainActivity : ComponentActivity() {
                 model.plan?.let { PlanSheet(model, it) }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Installer.onScreen = true
+        WorkService.clearConfirm(this)
+    }
+
+    override fun onStop() {
+        Installer.onScreen = false
+        super.onStop()
     }
 
     override fun onResume() {
