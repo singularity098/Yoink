@@ -1,19 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The themed-icon (monochrome) layer: the magnet, field lines and cube in one colour.
+<!-- The themed-icon (monochrome) layer: the ghost cube's dashed outline, corners and Y in one colour.
      Generated from assets/yoink-icon.svg (Iris), scaled by 0.3 into the 66dp safe zone of the
-     108dp adaptive-icon canvas. Vector drawables have no dashes, so the field lines are
-     drawn as short segments. -->
+     108dp adaptive-icon canvas. Vector drawables have no dashes or blur, so the dashed edges are
+     drawn as short segments and the Y's glow as wide, faint strokes. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group android:translateX="15.60" android:translateY="13.80" android:scaleX="0.3" android:scaleY="0.3">
-        <path android:pathData="M 78 122 V 102 A 50 50 0 0 1 178 102 V 122" android:strokeColor="#FFFFFFFF" android:strokeWidth="31" />
-        <path android:pathData="M 78 122 V 147 M 178 122 V 147" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.6" android:strokeWidth="32" />
-        <path android:pathData="M 92.0 158.0 L 93.5 158.7 L 95.0 159.4 L 96.5 160.1 M 102.1 162.3 L 103.7 162.9 L 105.3 163.4 L 106.9 163.9 M 112.7 165.4 L 114.3 165.7 L 115.9 166.0 L 117.6 166.2 M 123.6 166.9 L 125.2 166.9 L 126.9 167.0 L 128.6 167.0 M 134.5 166.7 L 136.2 166.5 L 137.9 166.3 L 139.5 166.1 M 145.4 164.9 L 147.0 164.5 L 148.6 164.0 L 150.2 163.6 M 155.9 161.6 L 157.4 161.0 L 159.0 160.3 L 160.5 159.7 M 84.0 165.0 L 85.4 165.9 L 86.8 166.7 L 88.3 167.6 M 93.6 170.4 L 95.1 171.2 L 96.6 171.9 L 98.1 172.5 M 103.7 174.7 L 105.3 175.3 L 106.9 175.8 L 108.4 176.2 M 114.3 177.6 L 115.9 177.9 L 117.6 178.2 L 119.2 178.4 M 125.2 178.9 L 126.9 179.0 L 128.5 179.0 L 130.2 179.0 M 136.2 178.5 L 137.8 178.3 L 139.5 178.0 L 141.1 177.8 M 147.0 176.4 L 148.6 175.9 L 150.2 175.4 L 151.7 174.9 M 157.3 172.8 L 158.9 172.1 L 160.4 171.4 L 161.9 170.7 M 167.2 167.9 L 168.6 167.1 L 170.1 166.2 L 171.5 165.3 M 76.0 172.0 L 77.4 173.0 L 78.7 173.9 L 80.1 174.9 M 85.2 178.1 L 86.6 178.9 L 88.0 179.8 L 89.5 180.6 M 94.9 183.3 L 96.4 184.0 L 97.9 184.6 L 99.4 185.3 M 105.1 187.3 L 106.7 187.8 L 108.3 188.3 L 109.9 188.7 M 115.7 189.9 L 117.4 190.2 L 119.0 190.4 L 120.7 190.6 M 126.7 191.0 L 128.4 191.0 L 130.0 191.0 L 131.7 190.9 M 137.7 190.3 L 139.3 190.1 L 141.0 189.8 L 142.6 189.5 M 148.4 188.1 L 150.0 187.6 L 151.6 187.1 L 153.2 186.5 M 158.8 184.3 L 160.3 183.7 L 161.8 183.0 L 163.3 182.2 M 168.6 179.4 L 170.0 178.6 L 171.5 177.7 L 172.9 176.8 M 177.9 173.5 L 178.9 172.8 L 180.0 172.0" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.6" android:strokeWidth="3" android:strokeLineCap="round" />
-        <group android:pivotX="128" android:pivotY="206" android:rotation="6">
-            <path android:pathData="M 128 176 L 158 190 L 98 190 L 128 204 Z M 98 190 V 222 L 128 236 L 158 222 V 190 M 128 204 V 236" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineJoin="round" />
-        </group>
+    <group android:translateX="15.60" android:translateY="15.60" android:scaleX="0.3" android:scaleY="0.3">
+        <path android:pathData="M 64.0 88.0 L 69.4 85.3 M 74.7 82.6 L 80.1 80.0 M 85.5 77.3 L 90.8 74.6 M 96.2 71.9 L 101.6 69.2 M 106.9 66.5 L 112.3 63.9 M 117.7 61.2 L 123.0 58.5 M 128.4 56.2 L 133.8 58.9 M 139.1 61.6 L 144.5 64.2 M 149.9 66.9 L 155.2 69.6 M 160.6 72.3 L 166.0 75.0 M 171.3 77.7 L 176.7 80.3 M 182.1 83.0 L 187.4 85.7 M 64.0 88.0 L 64.0 94.0 M 64.0 100.0 L 64.0 106.0 M 64.0 112.0 L 64.0 118.0 M 64.0 124.0 L 64.0 130.0 M 64.0 136.0 L 64.0 142.0 M 64.0 148.0 L 64.0 154.0 M 64.0 160.0 L 64.0 166.0 M 69.4 168.7 L 74.7 171.4 M 80.1 174.0 L 85.5 176.7 M 90.8 179.4 L 96.2 182.1 M 101.6 184.8 L 106.9 187.5 M 112.3 190.1 L 117.7 192.8 M 123.0 195.5 L 128.0 198.0 L 128.4 197.8 M 133.8 195.1 L 139.1 192.4 M 144.5 189.8 L 149.9 187.1 M 155.2 184.4 L 160.6 181.7 M 166.0 179.0 L 171.3 176.3 M 176.7 173.7 L 182.1 171.0 M 187.4 168.3 L 192.0 166.0 L 192.0 165.1 M 192.0 159.1 L 192.0 153.1 M 192.0 147.1 L 192.0 141.1 M 192.0 135.1 L 192.0 129.1 M 192.0 123.1 L 192.0 117.1 M 192.0 111.1 L 192.0 105.1 M 192.0 99.1 L 192.0 93.1" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.6" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M 124 56 A 4 4 0 1 0 132 56 A 4 4 0 1 0 124 56 Z M 188 88 A 4 4 0 1 0 196 88 A 4 4 0 1 0 188 88 Z M 60 88 A 4 4 0 1 0 68 88 A 4 4 0 1 0 60 88 Z M 60 166 A 4 4 0 1 0 68 166 A 4 4 0 1 0 60 166 Z M 124 198 A 4 4 0 1 0 132 198 A 4 4 0 1 0 124 198 Z M 188 166 A 4 4 0 1 0 196 166 A 4 4 0 1 0 188 166 Z" android:fillColor="#FFFFFFFF" android:fillAlpha="0.75" />
+        <path android:pathData="M 64 88 L 128 120 L 192 88 M 128 120 L 128 198" android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round" />
     </group>
 </vector>

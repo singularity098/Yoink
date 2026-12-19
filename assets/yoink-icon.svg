@@ -1,61 +1,70 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <!-- A bevelled horseshoe magnet pulling a cube-shaped carton up its field
-       lines, in the Iris theme. Inside the app these colours are swapped for
-       the theme's (src/icons.rs, `logo_svg`): #7278fe, #c688d6 and #a85eea are
-       the theme's paint a, b and c; the rest are mixed from them there
-       (#18183c and #0b0c18 the tile, #eaebff the poles, #baa6f0 the field
-       lines and carton, #372a66 and #1c163b the carton's fill). Keep them
-       distinct, and write any other colour in three-digit form (shading is
-       white or black at some opacity). -->
+  <!-- The ghost cube: a wireframe cube in faint dashes whose three front edges
+       glow as a Y, in the Iris theme (docs/icon-concepts-y-cube, variation 02).
+       Inside the app these colours are swapped for the theme's (src/icons.rs,
+       `logo_svg`): #7278fe, #c688d6 and #a85eea are the theme's paint a, b and
+       c; the rest are mixed from them there (#18183c and #0b0c18 the tile,
+       #1c163b the Y's dark rim). Keep them distinct, and write any other colour
+       in three-digit form (shading is white or black at some opacity). -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#18183c"/>
       <stop offset="1" stop-color="#0b0c18"/>
     </linearGradient>
-    <radialGradient id="glow" cx=".5" cy=".3" r=".7">
-      <stop offset="0" stop-color="#7278fe" stop-opacity=".32"/>
+    <radialGradient id="glow" cx=".5" cy=".34" r=".72">
+      <stop offset="0" stop-color="#7278fe" stop-opacity=".3"/>
       <stop offset="1" stop-color="#7278fe" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="magnet" x1="0" y1="0" x2="1" y2="1">
+    <radialGradient id="shadow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#000" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="y" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#c688d6"/>
-      <stop offset=".5" stop-color="#a85eea"/>
-      <stop offset="1" stop-color="#7278fe"/>
+      <stop offset=".5" stop-color="#7278fe"/>
+      <stop offset="1" stop-color="#a85eea"/>
     </linearGradient>
-    <linearGradient id="pole" x1="0" y1="0" x2="1" y2="0">
+    <radialGradient id="core" cx=".5" cy=".5" r=".5">
       <stop offset="0" stop-color="#fff"/>
-      <stop offset=".45" stop-color="#eaebff"/>
-      <stop offset="1" stop-color="#baa6f0"/>
-    </linearGradient>
+      <stop offset=".35" stop-color="#c688d6"/>
+      <stop offset="1" stop-color="#7278fe" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
     <clipPath id="clip"><rect x="8" y="8" width="240" height="240" rx="56"/></clipPath>
   </defs>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#glow)"/>
   <g clip-path="url(#clip)">
-    <ellipse cx="128" cy="240" rx="90" ry="26" fill="#7278fe" opacity=".16"/>
-  </g>
-  <!-- the magnet: dark rim, gradient body, inner shadow, outer and top highlights -->
-  <path d="M78 122 V102 A50 50 0 0 1 178 102 V122" fill="none" stroke="#1c163b" stroke-width="35"/>
-  <path d="M78 122 V102 A50 50 0 0 1 178 102 V122" fill="none" stroke="url(#magnet)" stroke-width="31"/>
-  <path d="M72 118 V102 A56 56 0 0 1 184 102 V118" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="3"/>
-  <path d="M88 122 V102 A40 40 0 0 1 168 102 V122" fill="none" stroke="#000" stroke-opacity=".28" stroke-width="3"/>
-  <path d="M84 70 A44 44 0 0 1 122 53" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".5"/>
-  <!-- the poles, with a seam at the top and a shaded foot -->
-  <rect x="62" y="122" width="32" height="25" fill="url(#pole)"/>
-  <rect x="162" y="122" width="32" height="25" fill="url(#pole)"/>
-  <path d="M62 124 H94 M162 124 H194" stroke="#000" stroke-opacity=".28" stroke-width="4"/>
-  <path d="M62 144.500 H94 M162 144.500 H194" stroke="#000" stroke-opacity=".2" stroke-width="5"/>
-  <g fill="none" stroke="#baa6f0" stroke-width="3" stroke-dasharray="5 6" stroke-linecap="round" opacity=".6">
-    <path d="M92 158 Q128 176 164 158"/>
-    <path d="M84 165 Q128 193 172 165"/>
-    <path d="M76 172 Q128 210 180 172"/>
-  </g>
-  <g transform="rotate(6 128 206)" stroke="#baa6f0" stroke-width="3.500" stroke-linejoin="round">
-    <path d="M98 190 L128 204 V236 L98 222 Z" fill="#1c163b"/>
-    <path d="M158 190 L128 204 V236 L158 222 Z" fill="#372a66"/>
-    <path d="M158 190 L128 204 V236 L158 222 Z" fill="#baa6f0" fill-opacity=".12" stroke="none"/>
-    <path d="M128 176 L158 190 L128 204 L98 190 Z" fill="#372a66"/>
-    <path d="M128 176 L158 190 L128 204 L98 190 Z" fill="#baa6f0" fill-opacity=".25" stroke="none"/>
-    <path d="M98 190 L128 176 L158 190" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.500"/>
+    <ellipse cx="128" cy="214" rx="70" ry="14" fill="url(#shadow)" opacity=".3"/>
+    <!-- the cube's faces, barely there -->
+    <g fill="#7278fe" fill-opacity=".07">
+      <path d="M128 56 L192 88 L128 120 L64 88 Z"/>
+      <path d="M64 88 L128 120 V198 L64 166 Z"/>
+      <path d="M128 120 L192 88 V166 L128 198 Z"/>
+    </g>
+    <!-- the ghost: hidden edges in fine dots, the outline in dashes, a dot at each corner -->
+    <g fill="none" stroke="#c688d6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M128 56 V134 M64 166 L128 134 L192 166" stroke-width="2" stroke-dasharray="2 6" opacity=".3"/>
+      <path d="M64 88 L128 56 L192 88 M64 88 V166 L128 198 L192 166 V88" stroke-width="2.5" stroke-dasharray="6 6" opacity=".55"/>
+    </g>
+    <g fill="#c688d6" opacity=".7">
+      <circle cx="128" cy="56" r="3"/>
+      <circle cx="192" cy="88" r="3"/>
+      <circle cx="64" cy="88" r="3"/>
+      <circle cx="64" cy="166" r="3"/>
+      <circle cx="128" cy="198" r="3"/>
+      <circle cx="192" cy="166" r="3"/>
+    </g>
+    <!-- the Y: glow, dark rim, gradient body, white core line, bright centre -->
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M64 88 L128 120 L192 88 M128 120 V198" stroke="#7278fe" stroke-width="28" opacity=".55" filter="url(#blur)"/>
+      <path d="M64 88 L128 120 L192 88 M128 120 V198" stroke="#1c163b" stroke-width="20"/>
+      <path d="M64 88 L128 120 L192 88 M128 120 V198" stroke="url(#y)" stroke-width="14"/>
+      <path d="M64 88 L128 120 L192 88 M128 120 V198" stroke="#fff" stroke-width="3" opacity=".6"/>
+    </g>
+    <circle cx="128" cy="120" r="16" fill="url(#core)"/>
   </g>
   <rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="2"/>
 </svg>

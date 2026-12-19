@@ -56,31 +56,23 @@ fn hex(c: Rgb) -> String {
 }
 
 /// The logo's colours for a theme's paint `a`, `b` and `c`, in the order of
-/// `IRIS`: the paint itself, then the tile (`a` sunk nearly to black), the
-/// poles (`a` lifted nearly to white), the field lines and carton outline
-/// (between `a` and `b`, lightened) and the carton's fill (between `a` and
-/// `c`, darkened). Iris gives back the colours the SVG is drawn in.
-fn logo_colours(a: Rgb, b: Rgb, c: Rgb) -> [Rgb; 9] {
+/// `IRIS`: the paint itself, then the tile (`a` sunk nearly to black, top and
+/// bottom) and the Y's dark rim (between `a` and `c`, sunk nearly to black).
+/// Iris gives back the colours the SVG is drawn in.
+fn logo_colours(a: Rgb, b: Rgb, c: Rgb) -> [Rgb; 6] {
     let night = [8, 7, 26];
-    let white = [255, 255, 255];
-    let carton = mix(a, c, 0.5);
     [
         a,
         b,
         c,
         mix(a, night, 0.15),
         mix(a, [6, 6, 12], 0.05),
-        mix(a, white, 0.15),
-        mix(mix(a, b, 0.5), white, 0.7),
-        mix(carton, night, 0.35),
-        mix(carton, night, 0.15),
+        mix(mix(a, c, 0.5), night, 0.15),
     ]
 }
 
 /// The colours assets/yoink-icon.svg is drawn in: `logo_colours` of Iris.
-const IRIS: [&str; 9] = [
-    "#7278fe", "#c688d6", "#a85eea", "#18183c", "#0b0c18", "#eaebff", "#baa6f0", "#372a66", "#1c163b",
-];
+const IRIS: [&str; 6] = ["#7278fe", "#c688d6", "#a85eea", "#18183c", "#0b0c18", "#1c163b"];
 
 /// The logo with its Iris colours swapped for a theme's, in one pass so a
 /// colour put in is never swapped again.
