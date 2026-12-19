@@ -194,6 +194,9 @@ pub fn run() -> anyhow::Result<()> {
         let mut a = app.borrow_mut();
         a.init_ui();
         a.retire_menu_entry();
+        if crate::ops::refresh_own_icon(&mut a.library) {
+            a.save_library();
+        }
         if let Some(t) = a.token.clone() {
             check_token(t);
         }

@@ -255,6 +255,43 @@ pub fn follow_icon(app: &mut App, icon: forge::Icon) -> bool {
     }
 }
 
+/// When Yoink starts: if the desktop entry its own deployment wrote shows
+/// another version's icon (an update from a package without one leaves
+/// the old version's), puts this version's in place and records the new
+/// file in the deployment. Only for the deployment this Yoink runs from,
+/// and not when its icon was picked by hand. Says whether the library
+/// changed.
+pub fn refresh_own_icon(library: &mut Library) -> bool {
+    let Some(running) = crate::plan::running_exe() else { return false };
+    let mut changed = false;
+    for app in library.apps.iter_mut().filter(|a| a.is_yoink() && a.icon_source != IconSource::Custom) {
+        for dep in &mut app.deployments {
+            let Some(inst) = &mut dep.installed else { continue };
+            if !inst.files.iter().any(|f| crate::plan::same_file(f, &running)) {
+                continue;
+            }
+            let entries: Vec<PathBuf> = inst
+                .files
+                .iter()
+                .filter(|f| f.file_name().is_some_and(|n| n == "yoink.desktop"))
+                .cloned()
+                .collect();
+            for entry in entries {
+                match crate::desktop::refresh_deployed_icon(&entry) {
+                    Ok(Some((old, new))) => {
+                        inst.files.retain(|f| *f != old && *f != new);
+                        inst.files.push(new);
+                        changed = true;
+                    }
+                    Ok(None) => {}
+                    Err(e) => log::warn!("could not update Yoink's icon: {e:#}"),
+                }
+            }
+        }
+    }
+    changed
+}
+
 /// Saves an app's icon as `<id>.<ext>` in Yoink's icons folder (removing
 /// one of another type), returning its file name.
 pub fn save_icon(id: &str, old: Option<&str>, bytes: &[u8], ext: &str) -> anyhow::Result<String> {

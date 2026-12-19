@@ -34,7 +34,9 @@ jobs:
       - name: Package
         # <App>-<version>-<platform>-<architecture>.tar.gz: a v* tag's version,
         # or the crate's and the commit (as the APK's name has it). It holds
-        # the binary as `yoink`, the name it is typed by.
+        # the binary as `yoink`, the name it is typed by, and its icon as
+        # `yoink.svg`, which an update of Yoink puts in place (the Yoink
+        # running the update only has the old version's icon built in).
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version="${GITHUB_REF_NAME#v}"
@@ -44,8 +46,9 @@ jobs:
           pkg="Yoink-$version-linux-x86_64.tar.gz"
           mkdir -p package
           install -m755 target/release/yoink package/yoink
+          install -m644 assets/yoink-icon.svg package/yoink.svg
           file package/yoink
-          tar -C package -czf "$pkg" yoink
+          tar -C package -czf "$pkg" yoink yoink.svg
           tar -tvzf "$pkg"
           echo "PKG=$pkg" >> "$GITHUB_ENV"
       - name: Check the libraries it needs

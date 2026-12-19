@@ -290,9 +290,15 @@ struct Ctx {
 
 impl Ctx {
     fn load() -> Ctx {
+        let mut library = Library::load();
+        if crate::ops::refresh_own_icon(&mut library) {
+            if let Err(e) = library.save() {
+                log::warn!("could not save the library: {e:#}");
+            }
+        }
         Ctx {
             settings: Settings::load(),
-            library: Library::load(),
+            library,
             token: secret::load().map(|(t, _)| t),
         }
     }

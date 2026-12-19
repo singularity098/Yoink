@@ -408,6 +408,50 @@ pub fn own_icon() -> &'static [u8] {
     OWN_ICON
 }
 
+/// An entry with its `Icon=` (in `[Desktop Entry]`) set to `icon`.
+fn with_icon(text: &str, icon: &Path) -> String {
+    let mut out = String::new();
+    let mut group = "";
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            group = trimmed;
+        } else if group == "[Desktop Entry]" && trimmed.split_once('=').is_some_and(|(k, _)| k.trim() == "Icon") {
+            out += &format!("Icon={}\n", icon.display());
+            continue;
+        }
+        out += line;
+        out.push('\n');
+    }
+    out
+}
+
+/// Puts this version's icon in place for the entry Yoink's own deployment
+/// wrote, when that entry names one of Yoink's icon files holding another
+/// version's icon. That happens when Yoink updates itself from a package
+/// that brings no icon: the Yoink running the update writes the icon built
+/// into it, the old version's. The new icon goes under its own name (the
+/// desktop's icon cache has not seen it) and the old file goes. Returns the
+/// old icon's path and the new one's, for the deployment's file list.
+pub fn refresh_deployed_icon(entry: &Path) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+    let Ok(text) = std::fs::read_to_string(entry) else { return Ok(None) };
+    let Some(old) = field(&text, "Icon").map(PathBuf::from) else { return Ok(None) };
+    let (Some(dir), Some(name)) = (old.parent(), old.file_name().and_then(|n| n.to_str())) else {
+        return Ok(None);
+    };
+    if !old.is_absolute() || !is_own_icon_name(name) || std::fs::read(&old).is_ok_and(|b| b == OWN_ICON) {
+        return Ok(None);
+    }
+    let new = dir.join(icon_file_name(APP_ID, OWN_ICON, "svg"));
+    crate::config::write_atomic(&new, OWN_ICON)?;
+    crate::config::write_atomic(entry, with_icon(&text, &new).as_bytes())?;
+    if old != new {
+        let _ = std::fs::remove_file(&old);
+    }
+    log::info!("Yoink's icon was another version's: now {}", new.display());
+    Ok(Some((old, new)))
+}
+
 /// At start: an entry Yoink wrote is pointed at where Yoink now runs from
 /// (it moved), moved to the folders set in Options (they changed, or an
 /// older Yoink wrote it to `~/.local/share`), and gets its icon back if it
@@ -482,6 +526,37 @@ mod tests {
         let out = generate("My Tool", "Does things", Path::new("/b/tool"), None, "x");
         assert!(out.starts_with("[Desktop Entry]\nType=Application\nName=My Tool\n"));
         assert!(out.contains("Exec=/b/tool %U\n"));
+    }
+
+    #[test]
+    fn puts_this_versions_icon_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let icons = tmp.path().join("icons");
+        std::fs::create_dir_all(&icons).unwrap();
+        let old_bytes = b"<svg>the old logo</svg>";
+        let old = icons.join(icon_file_name(APP_ID, old_bytes, "svg"));
+        std::fs::write(&old, old_bytes).unwrap();
+        let entry = tmp.path().join("yoink.desktop");
+        let text = format!(
+            "[Desktop Entry]\nName=Yoink\nIcon={}\nX-Yoink-App=yoink\n\n[Desktop Action A]\nIcon=other\n",
+            old.display()
+        );
+        std::fs::write(&entry, &text).unwrap();
+        let (was, now) = refresh_deployed_icon(&entry).unwrap().unwrap();
+        assert_eq!(was, old);
+        assert_eq!(now, icons.join(icon_file_name(APP_ID, OWN_ICON, "svg")));
+        assert!(!old.exists());
+        assert_eq!(std::fs::read(&now).unwrap(), OWN_ICON);
+        let text = std::fs::read_to_string(&entry).unwrap();
+        assert_eq!(field(&text, "Icon").as_deref(), Some(now.to_str().unwrap()));
+        assert!(text.contains("[Desktop Action A]\nIcon=other\n"), "{text}");
+        // Once right, left alone.
+        assert!(refresh_deployed_icon(&entry).unwrap().is_none());
+        // An icon that is not one of Yoink's own files is not touched.
+        let custom = icons.join("my-picture.svg");
+        std::fs::write(&custom, b"<svg/>").unwrap();
+        std::fs::write(&entry, format!("[Desktop Entry]\nIcon={}\n", custom.display())).unwrap();
+        assert!(refresh_deployed_icon(&entry).unwrap().is_none());
     }
 
     #[test]

@@ -508,6 +508,36 @@ fn yoink_restarts_into_its_binary_not_the_kept_zip() {
 }
 
 #[test]
+fn yoink_takes_the_icon_its_release_brings() {
+    let env = env();
+    let lib = Library::default();
+    let ctx = PlanContext {
+        dirs: &env.dirs,
+        library: &lib,
+    };
+    let (mut app, mut dep) = app(Kind::Binary);
+    app.source = Source::parse("singularity098/yoink").unwrap();
+    dep.desktop = true;
+    // The new version's icon, not the one built into this (older) Yoink.
+    let new_icon = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0\"/></svg>".to_vec();
+    assert_ne!(new_icon, crate::desktop::own_icon());
+    let s = staged(
+        &env,
+        "Yoink-2.0-linux-x86_64.tar.gz",
+        &[("yoink", elf(true), 0o755), ("yoink.svg", new_icon.clone(), 0o644)],
+    );
+    let t = ready(build(&ctx, &app, &dep, &remote("Yoink-2.0-linux-x86_64.tar.gz", "v2"), &s).unwrap());
+    let icon = env.dirs.icons().unwrap().join(crate::desktop::icon_file_name("yoink", &new_icon, "svg"));
+    let entry = env.dirs.desktop().unwrap().join("yoink.desktop");
+    assert!(t.new_files.contains(&icon), "{:?}", t.new_files);
+    let (_, res) = apply(&t, &stops(&env));
+    res.unwrap();
+    assert_eq!(std::fs::read(&icon).unwrap(), new_icon);
+    let text = std::fs::read_to_string(&entry).unwrap();
+    assert!(text.contains(&format!("Icon={}\n", icon.display())), "{text}");
+}
+
+#[test]
 fn yoink_updates_itself_as_a_binary() {
     let env = env();
     let lib = Library::default();

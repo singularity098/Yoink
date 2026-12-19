@@ -570,6 +570,10 @@ pub fn build(
                 keep_package(ctx, app, dep, staged, &mut actions, &mut new_files)?;
                 let mut main_exe: Option<PathBuf> = None;
                 let mut shipped_desktop = false;
+                // Yoink's release brings its icon as `yoink.svg` beside the
+                // binary: the new version's icon, where the one built into
+                // the Yoink running the update is the old version's.
+                let mut shipped_icon: Option<(Vec<u8>, &'static str, IconSource)> = None;
                 if let Some(prefix) = &c.prefix {
                     let lib = ctx.dirs.path("lib")?;
                     let share = ctx.dirs.path("share")?;
@@ -635,6 +639,10 @@ pub fn build(
                     install(&mut actions, &mut new_files, root.join(p), dest.clone(), false, true);
                     if yoink {
                         yoink_notes(&dest, &mut actions);
+                        shipped_icon = std::fs::read(root.join(p).with_file_name(YOINK_ICON_FILE))
+                            .ok()
+                            .filter(|b| crate::forge::image_ext(b) == Some("svg"))
+                            .map(|b| (b, "svg", IconSource::AppImage));
                     }
                     main_exe = Some(dest);
                     let others = c.executables.len() + c.shared_libs.len() - 1;
@@ -654,7 +662,7 @@ pub fn build(
                         // The package's own entry (pointed at where the
                         // executable went), else one Yoink writes.
                         let entry = if c.prefix.is_none() { shipped_entry(root, c, exe) } else { None };
-                        desktop_actions(ctx, app, dep, exe, entry, None, &mut actions, &mut new_files)?;
+                        desktop_actions(ctx, app, dep, exe, entry, shipped_icon.as_ref(), &mut actions, &mut new_files)?;
                     }
                     if c.prefix.is_none() {
                         let ft = crate::filetypes::from_package(root, &c.mime_definitions, &c.images);
@@ -779,7 +787,7 @@ pub fn running_exe() -> Option<PathBuf> {
         })
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     a == b
         || match (a.canonicalize(), b.canonicalize()) {
             (Ok(a), Ok(b)) => a == b,
@@ -790,6 +798,9 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// Yoink updating itself: the executable it runs from is its own to
 /// replace (the new one is renamed into place, so the running copy is
 /// untouched until it restarts).
+/// The name of the icon file Yoink's release carries beside its binary.
+const YOINK_ICON_FILE: &str = "yoink.svg";
+
 fn yoink_notes(dest: &Path, actions: &mut Vec<Action>) {
     let running = running_exe();
     let replaces_running = running.as_deref().is_some_and(|r| same_file(r, dest));
@@ -851,7 +862,10 @@ fn desktop_actions(
     let icon_dir = ctx.dirs.icons()?;
     let yoink = app.is_yoink();
     // Yoink brings its entry and icon built in, named after its window's app
-    // id (so the taskbar matches them), when the package has none.
+    // id (so the taskbar matches them), when the package has none. (Built
+    // into the Yoink running the update, which is the old version: a stale
+    // icon this leaves is put right when the new version starts, by
+    // `ops::refresh_own_icon`.)
     let own_icon;
     let (shipped, package_icon, slug) = if yoink {
         own_icon = (crate::desktop::own_icon().to_vec(), "svg", IconSource::AppImage);
