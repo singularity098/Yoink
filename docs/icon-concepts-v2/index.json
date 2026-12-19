@@ -1,0 +1,142 @@
+[
+ {
+  "id": "01",
+  "title": "Taped Crate",
+  "palette": "gold",
+  "blurb": "One isometric carton, sealed with a strip of tape and a shipping label.",
+  "file": "01-taped-crate.svg"
+ },
+ {
+  "id": "02",
+  "title": "Open Box",
+  "palette": "iris",
+  "blurb": "A box with its flaps thrown open and light spilling out of it.",
+  "file": "02-open-box.svg"
+ },
+ {
+  "id": "03",
+  "title": "Tower",
+  "palette": "teal",
+  "blurb": "Three cartons stacked smallest on top: dependencies, layered.",
+  "file": "03-tower.svg"
+ },
+ {
+  "id": "04",
+  "title": "Parcel",
+  "palette": "ember",
+  "blurb": "A paper parcel tied with twine, finished with a bow on top.",
+  "file": "04-parcel.svg"
+ },
+ {
+  "id": "05",
+  "title": "Container",
+  "palette": "crimson",
+  "blurb": "A corrugated shipping container with locking-bar doors.",
+  "file": "05-container.svg"
+ },
+ {
+  "id": "06",
+  "title": "Hex Emblem",
+  "palette": "sky",
+  "blurb": "A solid cube set inside a riveted hexagonal ring, like a badge.",
+  "file": "06-hex-emblem.svg"
+ },
+ {
+  "id": "07",
+  "title": "Wire Cube",
+  "palette": "magenta",
+  "blurb": "A wireframe cube with glowing nodes: a dependency graph made solid.",
+  "file": "07-wire-cube.svg"
+ },
+ {
+  "id": "08",
+  "title": "Layers",
+  "palette": "iris",
+  "blurb": "Three slabs stacked with space between them, the top one lit.",
+  "file": "08-layers.svg"
+ },
+ {
+  "id": "09",
+  "title": "Cluster",
+  "palette": "mint",
+  "blurb": "A cube of 27 blocks with one being lifted out.",
+  "file": "09-cluster.svg"
+ },
+ {
+  "id": "10",
+  "title": "Install Tray",
+  "palette": "sky",
+  "blurb": "A heavy bevelled arrow dropping into an open tray.",
+  "file": "10-install-tray.svg"
+ },
+ {
+  "id": "11",
+  "title": "Cog",
+  "palette": "steel",
+  "blurb": "A machined gear with a download chevron cut through its hub.",
+  "file": "11-cog.svg"
+ },
+ {
+  "id": "12",
+  "title": "Claw",
+  "palette": "gold",
+  "blurb": "An arcade claw on its cable, prongs open and ready to grab.",
+  "file": "12-claw.svg"
+ },
+ {
+  "id": "13",
+  "title": "Crane Hook",
+  "palette": "ember",
+  "blurb": "A pulley block lowering a forged hook with its safety latch.",
+  "file": "13-crane-hook.svg"
+ },
+ {
+  "id": "14",
+  "title": "Vault",
+  "palette": "teal",
+  "blurb": "A round vault door: bolted rim, inner plate and spoked wheel.",
+  "file": "14-vault.svg"
+ },
+ {
+  "id": "15",
+  "title": "Loot Chest",
+  "palette": "gold",
+  "blurb": "A banded chest with a keyhole lock, light leaking from the lid.",
+  "file": "15-loot-chest.svg"
+ },
+ {
+  "id": "16",
+  "title": "Drawer",
+  "palette": "sky",
+  "blurb": "A filing cabinet with one drawer pulled out, folders showing.",
+  "file": "16-drawer.svg"
+ },
+ {
+  "id": "17",
+  "title": "Shelf",
+  "palette": "mint",
+  "blurb": "A two-tier rack of neatly stowed cartons: a local store of packages.",
+  "file": "17-shelf.svg"
+ },
+ {
+  "id": "18",
+  "title": "Puzzle Piece",
+  "palette": "magenta",
+  "blurb": "A single thick jigsaw piece: one module that fits.",
+  "file": "18-puzzle-piece.svg"
+ },
+ {
+  "id": "19",
+  "title": "Shipping Tag",
+  "palette": "teal",
+  "blurb": "A luggage tag on a string, barcode and all.",
+  "file": "19-shipping-tag.svg"
+ },
+ {
+  "id": "20",
+  "title": "Y Cube",
+  "palette": "iris",
+  "blurb": "A dark cube whose three front edges glow as a Y: the box and the name in one shape.",
+  "file": "20-y-cube.svg"
+ }
+]

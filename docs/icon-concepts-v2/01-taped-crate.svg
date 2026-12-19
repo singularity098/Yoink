@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#221a0e"/><stop offset="1" stop-color="#0e0a05"/></linearGradient>
+    <radialGradient id="glow" cx=".5" cy=".34" r=".72"><stop offset="0" stop-color="#e8b64c" stop-opacity=".30"/><stop offset="1" stop-color="#e8b64c" stop-opacity="0"/></radialGradient>
+    <radialGradient id="shadow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".9"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe09a"/><stop offset=".5" stop-color="#e8b64c"/><stop offset="1" stop-color="#b9782a"/></linearGradient>
+    <linearGradient id="gv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe09a"/><stop offset="1" stop-color="#e8b64c"/></linearGradient>
+    <linearGradient id="gh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff6dc"/><stop offset=".5" stop-color="#ffe09a"/><stop offset="1" stop-color="#e8b64c"/></linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9782a"/><stop offset=".35" stop-color="#fff6dc"/><stop offset=".6" stop-color="#ffe09a"/><stop offset="1" stop-color="#b9782a"/></linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <clipPath id="clip"><rect x="8" y="8" width="240" height="240" rx="56"/></clipPath>
+    
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#glow)"/>
+  <g clip-path="url(#clip)">
+<ellipse cx="128" cy="214" rx="84" ry="16" fill="url(#shadow)" opacity=".5"/>
+<polygon points="56.0,92.0 128.0,128.0 128.0,204.0 56.0,168.0" fill="#b9782a"/><polygon points="56.0,92.0 128.0,128.0 128.0,204.0 56.0,168.0" fill="#000" fill-opacity=".34"/><polygon points="128.0,128.0 200.0,92.0 200.0,168.0 128.0,204.0" fill="#e8b64c"/><polygon points="128.0,128.0 200.0,92.0 200.0,168.0 128.0,204.0" fill="#000" fill-opacity=".12"/><polygon points="128.0,56.0 200.0,92.0 128.0,128.0 56.0,92.0" fill="url(#gv)"/><polygon points="128.0,56.0 200.0,92.0 200.0,168.0 128.0,204.0 56.0,168.0 56.0,92.0" fill="none" stroke="#33240e" stroke-width="3.5" stroke-linejoin="round"/><path d="M56.0,92.0 L128.0,128.0 L200.0,92.0 M128.0,128.0 L128.0,204.0" fill="none" stroke="#33240e" stroke-width="2.8000000000000003" stroke-linejoin="round"/><path d="M60.3,89.8 L128.0,56.0 L195.7,89.8" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.6" stroke-linecap="round"/><path d="M128.0,132.0 L128.0,200.0" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.6" stroke-linecap="round"/>
+<polygon points="102.0,69.0 174.0,105.0 154.0,115.0 82.0,79.0" fill="#fff6dc" fill-opacity=".55"/>
+<polygon points="174.0,105.0 174.0,181.0 154.0,191.0 154.0,115.0" fill="#fff6dc" fill-opacity=".35"/>
+<path d="M82 79 L154 115 L154 191 M102 69 L174 105 L174 181" fill="none" stroke="#33240e" stroke-opacity=".5" stroke-width="1.5"/>
+<polygon points="70.0,119.0 112.0,140.0 112.0,166.0 70.0,145.0" fill="#fff6dc" fill-opacity=".85" stroke="#33240e" stroke-width="2"/>
+<line x1="76" y1="128" x2="104" y2="142" stroke="#33240e" stroke-width="2.5" stroke-linecap="round" opacity="0.8"/>
+<line x1="76" y1="135" x2="98" y2="146" stroke="#33240e" stroke-width="2.5" stroke-linecap="round" opacity="0.65"/>
+<line x1="76" y1="142" x2="106" y2="157" stroke="#33240e" stroke-width="2.5" stroke-linecap="round" opacity="0.5"/>
+<path d="M182 175.0 V163.0 M178 168.0 L182 163.0 L186 166.0" fill="none" stroke="#33240e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/>
+<path d="M192 170.0 V158.0 M188 163.0 L192 158.0 L196 161.0" fill="none" stroke="#33240e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/>
+  </g>
+  <rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="2"/>
+</svg>
