@@ -1,0 +1,72 @@
+[
+ {
+  "id": "01",
+  "title": "Bright Y",
+  "palette": "iris",
+  "blurb": "The wire cube as it was, but the three front edges are thick and lit: the Y leads, the rest frames it.",
+  "file": "01-bright-y.svg"
+ },
+ {
+  "id": "02",
+  "title": "Ghost Cube",
+  "palette": "magenta",
+  "blurb": "Only the Y is solid; the rest of the cube is a faint dashed outline.",
+  "file": "02-ghost-cube.svg"
+ },
+ {
+  "id": "03",
+  "title": "Hex Star",
+  "palette": "sky",
+  "blurb": "Seen straight on, front and back corners meet: the lit Y and the faint upside-down back Y make a star in a hexagon.",
+  "file": "03-hex-star.svg"
+ },
+ {
+  "id": "04",
+  "title": "Neon Tube",
+  "palette": "crimson",
+  "blurb": "Every edge is a hollow glass tube; the Y is the one switched on.",
+  "file": "04-neon-tube.svg"
+ },
+ {
+  "id": "05",
+  "title": "Circuit",
+  "palette": "mint",
+  "blurb": "The edges are board traces and the corners are solder pads; the Y carries the signal.",
+  "file": "05-circuit.svg"
+ },
+ {
+  "id": "06",
+  "title": "Glass Block",
+  "palette": "teal",
+  "blurb": "Frosted glass faces with a bright Y running along the front edges.",
+  "file": "06-glass-block.svg"
+ },
+ {
+  "id": "07",
+  "title": "Split Faces",
+  "palette": "iris",
+  "blurb": "Three solid faces pulled slightly apart; light shows through the gaps as a Y.",
+  "file": "07-split-faces.svg"
+ },
+ {
+  "id": "08",
+  "title": "Constellation",
+  "palette": "sky",
+  "blurb": "Stars at the corners joined by faint lines; the Y is the bright asterism.",
+  "file": "08-constellation.svg"
+ },
+ {
+  "id": "09",
+  "title": "Core Beams",
+  "palette": "magenta",
+  "blurb": "A glowing core at the front corner fires the Y out as three beams that fade into a thin cage.",
+  "file": "09-core-beams.svg"
+ },
+ {
+  "id": "10",
+  "title": "Flat Monoline",
+  "palette": "iris",
+  "blurb": "Flat and bold, every line the same weight: the Y in the accent colour, the rest of the cube in a muted tone. Best at small sizes.",
+  "file": "10-flat-monoline.svg"
+ }
+]
