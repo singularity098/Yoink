@@ -3,7 +3,7 @@ name = "yoink"
 description = "An ad-hoc package manager for apps, plugins and APKs published on GitHub"
 version = "0.1.0"
 edition = "2021"
-license = "GPL-3.0-or-later"
+license = "MIT"
 repository = "https://github.com/singularity098/Yoink"
 rust-version = "1.88"
 

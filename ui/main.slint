@@ -13,10 +13,11 @@ import { TooltipLayer } from "tooltip.slint";
 import { AppRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt } from "types.slint";
 import { Apps, AppList, SortButton, StatusPill } from "applist.slint";
 import { Prefs, OptionsPanel } from "options.slint";
+import { About, AboutDialog } from "about.slint";
 import { Editor, EditorDialog } from "editor.slint";
 import { PlanView, Picker, Confirm, PlanDialog, PickerDialog, ConfirmDialog } from "dialogs.slint";
 
-export { Theme, IconArt, Apps, Prefs, Editor, PlanView, Picker, Confirm, AppRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt }
+export { Theme, About, IconArt, Apps, Prefs, Editor, PlanView, Picker, Confirm, AppRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt }
 
 // The right edge: brings the options in on a tap (or a rest, if asked).
 component EdgeStrip inherits Rectangle {
@@ -239,7 +240,7 @@ export component MainWindow inherits Window {
 
     changed right-pos => { Tips.hide(); }
     // A tip whose control went with a dialog would stay behind.
-    property <bool> any-dialog: Editor.shown || PlanView.shown || Picker.shown || Confirm.shown;
+    property <bool> any-dialog: Editor.shown || PlanView.shown || Picker.shown || Confirm.shown || About.shown;
     changed any-dialog => { Tips.hide(); }
 
     forward-focus: keys;
@@ -338,6 +339,14 @@ export component MainWindow inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
+    }
+
+    if About.shown: AboutDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        closed => { keys.focus(); }
     }
 
     // ---------------------------------------------------------- the toast

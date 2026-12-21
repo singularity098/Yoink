@@ -200,7 +200,9 @@ fun OptionsScreen(model: YoinkModel, padding: PaddingValues, onBack: () -> Unit)
                         "(from Releases, or the Actions artifact for dev builds)."
                 )
                 Spacer(Modifier.height(10.dp))
-                BigButton("Source code", onClick = { openUrl(context, "https://github.com/singularity098/Yoink") })
+                var about by remember { mutableStateOf(false) }
+                BigButton("About Yoink", onClick = { about = true })
+                if (about) AboutDialog { about = false }
             }
             Spacer(Modifier.height(24.dp))
         }

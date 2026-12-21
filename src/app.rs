@@ -24,7 +24,7 @@ use crate::ops::Step;
 use crate::plan::{self, human_size, Pick, PlanContext, Prep, Task};
 use crate::secret;
 use crate::{
-    Apps, AppRow, Cand, Confirm, DepRow, DirRow, EdDep, Editor, IconArt, MainWindow, PickOpt,
+    About, Apps, AppRow, Cand, Confirm, DepRow, DirRow, EdDep, Editor, IconArt, MainWindow, PickOpt,
     Picker, PlanRow, PlanView, Prefs, Theme,
 };
 
@@ -283,6 +283,10 @@ fn connect(ui: &MainWindow) {
             c.store(true, Ordering::Relaxed);
         }
     });
+
+    let about = ui.global::<About>();
+    about.set_version(version_label().into());
+    about.on_open_page(|| open_url(env!("CARGO_PKG_REPOSITORY")));
 
     let p = ui.global::<Prefs>();
     on!(p, on_set_dir, |a, id: SharedString, path: SharedString| a.set_dir(&id, &path));
