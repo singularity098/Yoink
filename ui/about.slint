@@ -7,6 +7,8 @@ import { Icons, Logo } from "icons.slint";
 export global About {
     in-out property <bool> shown;
     in property <string> version;
+    // The settings file.
+    in property <string> config-path;
     // Opens the project's page in the browser.
     callback open-page;
 }
@@ -112,6 +114,13 @@ export component AboutDialog inherits Rectangle {
                 text: "Under the MIT licence. Made with Slint; the Jost font is under the SIL Open Font Licence.";
                 font-size: Theme.font-small;
                 color: Theme.text-dim;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: "Settings: " + About.config-path;
+                font-size: Theme.font-small;
+                color: Theme.text-faint;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }

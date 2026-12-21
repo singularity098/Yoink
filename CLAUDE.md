@@ -31,7 +31,7 @@ Notes for Claude working on Yoink. See `README.md` for what the project is.
 
 ## Lunar Magma, About and the licence
 
-- Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). The About dialog shows its logo: on the desktop from the options (`ui/about.slint`), on Android from the end of the options.
+- Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). The About dialog shows its logo: on the desktop from the options (`ui/about.slint`), on Android from the end of the options. Everything about the app (version, credits, paths, disclaimers) is in the dialog: Settings has only the button, no About section around it (owner, 2026-12-21).
 - The logo is three white layers in `assets/lunar-magma/` (moon, lunar, magma) that `LunarMagmaLogo` colours with the theme's paint; the README uses `lunar-magma-{dark,light}.svg` beside them.
 - On Android it's drawn as paths in the theme's colours (`ui/LunarMagma.kt`).
 - Yoink is MIT. The desktop app uses Slint under its Royalty-free licence, which asks for attribution: keep the "Made with Slint" badge in the README and the line in the About dialog.

@@ -2120,13 +2120,12 @@ impl App {
         p.set_native_wayland(self.settings.native_wayland);
         p.set_single_instance(self.settings.single_instance);
         p.set_app_subdirs(self.settings.dirs.app_subdirs);
-        p.set_version(version_label().into());
         self.sync_self();
         let plasma = crate::plasma::state(&self.settings.dirs);
         p.set_plasma_on(plasma.present());
         p.set_plasma_enabled(plasma.present() || matches!(plasma, crate::plasma::State::Missing(_)));
         p.set_plasma_status(plasma.describe().into());
-        p.set_config_path(tilde(&config::config_dir().join("settings.toml")).into());
+        ui.global::<About>().set_config_path(tilde(&config::config_dir().join("settings.toml")).into());
     }
 
     fn save_settings(&mut self) {

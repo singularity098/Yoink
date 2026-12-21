@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { About } from "about.slint";
 import { BigButton, Toggle, Chip, SectionTitle, SettingRow, IconButton, TextField } from "widgets.slint";
-import { Icon, Icons, MoreIcons, Logo } from "icons.slint";
+import { Icon, Icons, MoreIcons } from "icons.slint";
 import { DirRow } from "types.slint";
 import { ScrollView } from "scrollview.slint";
 
@@ -36,12 +36,10 @@ export global Prefs {
     // single-instance, app-subdirs.
     callback set-flag(string, bool);
 
-    in property <string> version;
     in property <string> self-status;
     // Yoink is one of the apps in the list (that is how it updates itself).
     in property <bool> self-listed;
     callback add-self();
-    in property <string> config-path;
     // KDE Plasma told at login to look in the share folder (a
     // script on this computer, read from the disk, never from settings).
     in property <bool> plasma-on;
@@ -328,29 +326,13 @@ export component OptionsPanel inherits Rectangle {
                     }
                 }
 
-                SectionTitle { text: "YOINK"; }
+                SectionTitle { text: "UPDATES TO YOINK"; }
                 Card {
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Logo {
-                            y: (parent.height - self.height) / 2;
-                            width: 32px;
-                            height: 32px;
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            Text {
-                                text: "Yoink " + Prefs.version;
-                                color: Theme.text;
-                            }
-                            Text {
-                                text: Prefs.self-status;
-                                color: Theme.text-faint;
-                                font-size: Theme.font-small;
-                                wrap: word-wrap;
-                            }
-                        }
+                    Text {
+                        text: Prefs.self-status;
+                        color: Theme.text-dim;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
                     }
                     HorizontalLayout {
                         spacing: 8px;
@@ -362,18 +344,15 @@ export component OptionsPanel inherits Rectangle {
                             tip: Prefs.self-listed ? "Change where Yoink's updates come from" : "Opens the editor on Yoink's repository: pick the Linux binary, from Releases or Actions";
                             clicked => { root.interacted(); Prefs.add-self(); }
                         }
-                        BigButton {
-                            text: "About";
-                            icon-line: Icons.info-line;
-                            tip: "What Yoink is, who makes it and its licence";
-                            clicked => { root.interacted(); About.shown = true; }
-                        }
                     }
-                    Text {
-                        text: "Settings: " + Prefs.config-path;
-                        color: Theme.text-faint;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    padding-top: 10px;
+                    BigButton {
+                        text: "About Yoink";
+                        icon-line: Icons.info-line;
+                        clicked => { root.interacted(); About.shown = true; }
                     }
                 }
             }
