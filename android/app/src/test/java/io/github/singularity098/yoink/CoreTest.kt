@@ -145,6 +145,12 @@ class CoreTest {
     }
 
     @Test
+    fun runsLookedInto() {
+        for (c in listOf("success", "failure", "cancelled")) assertTrue(c, GitHub.mayHaveFiles(c))
+        for (c in listOf("skipped", "action_required", "stale", "")) assertFalse(c, GitHub.mayHaveFiles(c))
+    }
+
+    @Test
     fun iconScores() {
         assertTrue(GitHub.iconScore("assets/chippy-icon.png", "chippy") != null)
         assertNull(GitHub.iconScore("assets/chippy-icon.svg", "chippy")) // Android can't draw SVG files

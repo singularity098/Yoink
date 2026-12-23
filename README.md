@@ -77,8 +77,9 @@ the newest run that has your file:
   build finished while Windows is still compiling), Yoink uses it.
 - If your file isn't uploaded yet, Yoink uses the previous run and tells you
   a newer build is on its way.
-- A cancelled run still offers the files its finished jobs uploaded.
-- Failed runs are skipped unless you allow them in Options.
+- A failed or cancelled run still offers the files its finished jobs
+  uploaded (say the Linux build is fine but the macOS one failed), and Yoink
+  tells you the run failed or was cancelled.
 
 GitHub only allows Actions builds to be downloaded with a token (see below).
 
@@ -103,8 +104,8 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
   - **GitHub**: your token.
   - **Folders**: where each kind of package goes, a folder per app for the
     kept archives, and the KDE Plasma option described below.
-  - **Updates**: check when Yoink starts, use builds from failed runs, and
-    simultaneous downloads (up to three apps at once when updating several).
+  - **Updates**: check when Yoink starts, and simultaneous downloads (up to
+    three apps at once when updating several).
   - **Look**: the theme (Iris, Ember, Abyss, Phosphor, Synthwave, Gold
     Leaf, Aurora, Blood Moon, Glacier, Graphite or Oxide), opening Options by
     resting the mouse on the window's edge, allowing only one instance (on

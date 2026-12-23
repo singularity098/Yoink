@@ -872,13 +872,12 @@ impl App {
         self.checking += 1;
         self.refresh_app(id);
         let token = self.token.clone();
-        let allow_failed = self.settings.allow_failed_runs;
         std::thread::spawn(move || {
             let forge = forge::forge(&app.source, token);
             let mut results = Vec::new();
             for d in &app.deployments {
                 let r = forge
-                    .resolve(&d.channel, &d.pattern, allow_failed)
+                    .resolve(&d.channel, &d.pattern)
                     .map_err(|e| short(&e));
                 results.push((d.id.clone(), r));
             }
@@ -989,7 +988,6 @@ impl App {
         }
         self.refresh_summary();
         let token = self.token.clone();
-        let allow_failed = self.settings.allow_failed_runs;
         let dirs = self.settings.dirs.clone();
         let library = self.library.clone();
         let threads = if self.settings.parallel_downloads { crate::ops::PARALLEL_DOWNLOADS } else { 1 };
@@ -1023,7 +1021,6 @@ impl App {
                     &dep,
                     remote,
                     force,
-                    allow_failed,
                     &cancel,
                     &mut |step| match step {
                         Step::Checking => set_working(format!("{name}: checking…"), None),
@@ -2114,7 +2111,6 @@ impl App {
                 .unwrap_or(0) as i32,
         );
         p.set_check_on_startup(self.settings.check_on_startup);
-        p.set_allow_failed(self.settings.allow_failed_runs);
         p.set_parallel_downloads(self.settings.parallel_downloads);
         p.set_hover_opens(self.settings.hover_opens);
         p.set_native_wayland(self.settings.native_wayland);
@@ -2198,11 +2194,6 @@ impl App {
     fn set_flag(&mut self, id: &str, v: bool) {
         match id {
             "check-on-startup" => self.settings.check_on_startup = v,
-            "allow-failed" => {
-                self.settings.allow_failed_runs = v;
-                self.status.clear();
-                self.refresh_rows();
-            }
             "parallel-downloads" => self.settings.parallel_downloads = v,
             "hover-opens" => {
                 self.settings.hover_opens = v;

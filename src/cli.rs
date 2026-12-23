@@ -510,7 +510,6 @@ fn select(library: &Library, sel: &[String]) -> Result<Vec<String>> {
 
 /// Resolves every deployment of these apps, an app per thread.
 fn resolve_all(ctx: &Ctx, ids: &[String]) -> Vec<(String, String, Result<Remote, String>)> {
-    let allow_failed = ctx.settings.allow_failed_runs;
     std::thread::scope(|s| {
         let handles: Vec<_> = ids
             .iter()
@@ -522,7 +521,7 @@ fn resolve_all(ctx: &Ctx, ids: &[String]) -> Vec<(String, String, Result<Remote,
                         .iter()
                         .map(|d| {
                             let r = forge
-                                .resolve(&d.channel, &d.pattern, allow_failed)
+                                .resolve(&d.channel, &d.pattern)
                                 .map_err(|e| format!("{e:#}"));
                             (app.id.clone(), d.id.clone(), r)
                         })
@@ -666,7 +665,6 @@ fn update(ctx: &mut Ctx, ids: &[String], p: &Parsed) -> Result<u8> {
                 &dep,
                 None,
                 force,
-                ctx.settings.allow_failed_runs,
                 &cancel,
                 &mut |step| match step {
                     Step::Checking => progress.transient(&format!("{what}: checking…")),
@@ -1273,7 +1271,6 @@ const THEMES: &[&str] = &[
 const FLAGS: &[(&str, &str)] = &[
     ("app-subdirs", "keep each app's package in a subfolder of its own"),
     ("check-on-startup", "check for updates when the window opens"),
-    ("allow-failed-runs", "use Actions builds from runs that failed"),
     ("parallel-downloads", "download up to 3 apps at once when updating several (in the window)"),
     ("hover-opens", "open Options by resting the mouse on the window's edge"),
     ("native-wayland", "run the window on Wayland natively"),
@@ -1284,7 +1281,6 @@ fn flag_slot<'a>(s: &'a mut Settings, key: &str) -> Option<&'a mut bool> {
     Some(match key {
         "app-subdirs" => &mut s.dirs.app_subdirs,
         "check-on-startup" => &mut s.check_on_startup,
-        "allow-failed-runs" => &mut s.allow_failed_runs,
         "parallel-downloads" => &mut s.parallel_downloads,
         "hover-opens" => &mut s.hover_opens,
         "native-wayland" => &mut s.native_wayland,

@@ -264,29 +264,16 @@ impl GitHub {
         workflow: &str,
         branch: &str,
         pattern: &str,
-        allow_failed: bool,
     ) -> anyhow::Result<Remote> {
         let runs = self.runs(workflow, branch)?;
         if runs.is_empty() {
             bail!("no Actions runs found{}", where_(workflow, branch));
         }
         let mut in_progress: Option<&RunJson> = None;
-        let mut skipped_failed: Option<&RunJson> = None;
         for run in &runs {
             let running = run.status != "completed";
             let conclusion = run.conclusion.as_deref().unwrap_or("");
-            // A cancelled run (one job stuck or unable to start, say) still
-            // offers the artifacts its finished jobs uploaded: an artifact
-            // is only uploaded once its job's build and tests are through.
-            let cancelled = conclusion == "cancelled";
-            if !running
-                && conclusion != "success"
-                && !cancelled
-                && !(allow_failed && conclusion == "failure")
-            {
-                if conclusion == "failure" && skipped_failed.is_none() {
-                    skipped_failed = Some(run);
-                }
+            if !running && !may_have_files(conclusion) {
                 continue;
             }
             let artifacts = self.artifacts(run.id)?;
@@ -313,9 +300,9 @@ impl GitHub {
                 ));
             }
             if conclusion == "failure" {
-                notes.push(format!("run #{} failed", run.run_number));
+                notes.push(format!("run #{} failed (this file is finished)", run.run_number));
             }
-            if cancelled {
+            if conclusion == "cancelled" {
                 notes.push(format!(
                     "run #{} was cancelled (this file is finished)",
                     run.run_number
@@ -340,12 +327,6 @@ impl GitHub {
             bail!(
                 "run #{} is in progress and {pattern} is not uploaded yet; no earlier build has it",
                 p.run_number
-            );
-        }
-        if let Some(f) = skipped_failed {
-            bail!(
-                "no successful run has {pattern} (run #{} failed; Options can allow failed runs)",
-                f.run_number
             );
         }
         bail!(
@@ -404,6 +385,15 @@ impl GitHub {
         }
         Ok(fallback)
     }
+}
+
+/// Whether a completed run with this conclusion is looked into for the file.
+/// A run that failed or was cancelled (another platform's job failing, or one
+/// stuck or unable to start, say) still offers the artifacts its finished
+/// jobs uploaded: an artifact is normally only uploaded once its job's build
+/// and tests are through.
+fn may_have_files(conclusion: &str) -> bool {
+    matches!(conclusion, "success" | "failure" | "cancelled")
 }
 
 /// How far an image is from square: its longer side over its shorter
@@ -584,11 +574,11 @@ impl Forge for GitHub {
         }
     }
 
-    fn resolve(&self, channel: &Channel, pattern: &str, allow_failed: bool) -> anyhow::Result<Remote> {
+    fn resolve(&self, channel: &Channel, pattern: &str) -> anyhow::Result<Remote> {
         match channel {
             Channel::Releases { prerelease } => self.resolve_release(*prerelease, pattern),
             Channel::Actions { workflow, branch } => {
-                self.resolve_actions(workflow, branch, pattern, allow_failed)
+                self.resolve_actions(workflow, branch, pattern)
             }
         }
     }
@@ -657,6 +647,16 @@ mod tests {
         let big = icon_score("icons/256x256/logo.png", "x").unwrap();
         let small = icon_score("icons/16x16/logo.png", "x").unwrap();
         assert!(big > small);
+    }
+
+    #[test]
+    fn runs_looked_into() {
+        for c in ["success", "failure", "cancelled"] {
+            assert!(may_have_files(c), "{c}");
+        }
+        for c in ["skipped", "action_required", "stale", ""] {
+            assert!(!may_have_files(c), "{c}");
+        }
     }
 
     #[test]

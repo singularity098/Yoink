@@ -23,11 +23,6 @@ class Settings(context: Context) {
         get() = prefs.getInt("theme", 0)
         set(v) = prefs.edit().putInt("theme", v).apply()
 
-    /** Take Actions builds from failed runs too. */
-    var allowFailed: Boolean
-        get() = prefs.getBoolean("allow_failed", false)
-        set(v) = prefs.edit().putBoolean("allow_failed", v).apply()
-
     /** Check every app for updates when Yoink opens. */
     var checkOnStart: Boolean
         get() = prefs.getBoolean("check_on_start", true)

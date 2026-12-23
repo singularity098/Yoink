@@ -73,7 +73,7 @@ pub fn probe(args: &[String]) -> anyhow::Result<()> {
             None => return Ok(()),
         },
     };
-    let r = forge.resolve(&channel, &pattern, false)?;
+    let r = forge.resolve(&channel, &pattern)?;
     println!("\n{pattern} resolves to {} ({}), {}", r.file_name, r.version, plan::human_size(r.size));
     println!("  key {}", r.key);
     if let Some(c) = &r.checksum {

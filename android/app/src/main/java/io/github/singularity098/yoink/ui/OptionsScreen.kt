@@ -110,12 +110,6 @@ fun OptionsScreen(model: YoinkModel, padding: PaddingValues, onBack: () -> Unit)
                     "Look for new builds of every app each time Yoink starts.",
                     model.checkOnStart,
                 ) { model.changeCheckOnStart(it) }
-                Spacer(Modifier.height(12.dp))
-                SwitchRow(
-                    "Allow failed runs",
-                    "Take a build from a run that failed (another platform's job, say) when it has the file.",
-                    model.allowFailed,
-                ) { model.changeAllowFailed(it) }
             }
 
             SectionTitle("Downloading")

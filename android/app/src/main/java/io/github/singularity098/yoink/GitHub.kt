@@ -187,9 +187,9 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
         }
     }
 
-    fun resolve(channel: Channel, pattern: String, allowFailed: Boolean): Remote = when (channel) {
+    fun resolve(channel: Channel, pattern: String): Remote = when (channel) {
         is Channel.Releases -> resolveRelease(channel.prerelease, pattern)
-        is Channel.Actions -> resolveActions(channel.workflow, channel.branch, pattern, allowFailed)
+        is Channel.Actions -> resolveActions(channel.workflow, channel.branch, pattern)
     }
 
     private fun resolveRelease(prerelease: Boolean, pattern: String): Remote {
@@ -215,18 +215,14 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
         throw IOException("no file matching $pattern in the last ${wanted.size} releases")
     }
 
-    private fun resolveActions(workflow: String, branch: String, pattern: String, allowFailed: Boolean): Remote {
+    private fun resolveActions(workflow: String, branch: String, pattern: String): Remote {
         val runs = runs(workflow, branch)
         if (runs.isEmpty()) throw IOException("no Actions runs found${where(workflow, branch)}")
         var inProgress: JSONObject? = null
-        var skippedFailed: JSONObject? = null
         for (run in runs) {
             val running = run.optString("status") != "completed"
             val conclusion = if (run.isNull("conclusion")) "" else run.optString("conclusion")
-            if (!running && conclusion != "success" && !(allowFailed && conclusion == "failure")) {
-                if (conclusion == "failure" && skippedFailed == null) skippedFailed = run
-                continue
-            }
+            if (!running && !mayHaveFiles(conclusion)) continue
             val a = artifacts(run.getLong("id"))
                 .firstOrNull { !it.optBoolean("expired") && Pattern.matches(pattern, it.getString("name")) }
             if (a == null) {
@@ -239,7 +235,8 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
             val notes = buildList {
                 inProgress?.let { add("a newer build (#${it.optLong("run_number")}) is in progress") }
                 if (running) add("from run #$number, still in progress (this file is finished)")
-                if (conclusion == "failure") add("run #$number failed")
+                if (conclusion == "failure") add("run #$number failed (this file is finished)")
+                if (conclusion == "cancelled") add("run #$number was cancelled (this file is finished)")
             }
             return Remote(
                 key = "actions:${run.getLong("id")}:${a.getLong("id")}:$sha",
@@ -256,9 +253,6 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
         }
         inProgress?.let {
             throw IOException("run #${it.optLong("run_number")} is in progress and $pattern is not uploaded yet; no earlier build has it")
-        }
-        skippedFailed?.let {
-            throw IOException("no successful run has $pattern (run #${it.optLong("run_number")} failed; Options can allow failed runs)")
         }
         throw IOException("no artifact matching $pattern in the last ${runs.size} runs${where(workflow, branch)} (artifacts expire after 90 days)")
     }
@@ -313,6 +307,12 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
         private const val API = "https://api.github.com"
         /** How far back to look for a release or run with the file wanted. */
         private const val LOOK_BACK = 15
+
+        /**
+         * Whether a completed run with this conclusion is looked into for the file (src/forge/github.rs
+         * `may_have_files`): a failed or cancelled one still offers what its finished jobs uploaded.
+         */
+        fun mayHaveFiles(conclusion: String) = conclusion in setOf("success", "failure", "cancelled")
 
         fun where(workflow: String, branch: String) = when {
             workflow.isEmpty() && branch.isEmpty() -> " on the default branch"

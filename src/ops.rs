@@ -44,14 +44,13 @@ pub fn prepare(
     dep: &Deployment,
     remote: Option<Remote>,
     force: bool,
-    allow_failed: bool,
     cancel: &AtomicBool,
     step: &mut dyn FnMut(Step),
 ) -> anyhow::Result<Prep> {
     step(Step::Checking);
     let remote = match remote {
         Some(r) => r,
-        None => forge.resolve(&dep.channel, &dep.pattern, allow_failed)?,
+        None => forge.resolve(&dep.channel, &dep.pattern)?,
     };
     if !force && dep.installed.as_ref().is_some_and(|i| i.key == remote.key) {
         return Ok(Prep::UpToDate);

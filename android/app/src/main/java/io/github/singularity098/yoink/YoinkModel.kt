@@ -106,8 +106,6 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     /** A warning about the token's reach, unless dismissed. */
     var tokenWarning by mutableStateOf<TokenWarning?>(null)
         private set
-    var allowFailed by mutableStateOf(settings.allowFailed)
-        private set
     var checkOnStart by mutableStateOf(settings.checkOnStart)
         private set
     var downloadFirst by mutableStateOf(settings.downloadFirst)
@@ -257,7 +255,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         busy[id] = Busy("Checking…", checking = true)
         return try {
             val gh = github(a)
-            val remote = withContext(Dispatchers.IO) { gh.resolve(a.channel, a.pattern, settings.allowFailed) }
+            val remote = withContext(Dispatchers.IO) { gh.resolve(a.channel, a.pattern) }
             update(id) { it.copy(latest = remote, error = "") }
             // Following the repository's icon: fetched again at most once a day.
             if (a.icon != AppEntry.ICON_CUSTOM && System.currentTimeMillis() - a.iconAt > ICON_REFRESH) fetchIcon(id, gh)
@@ -591,11 +589,6 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     fun changeCheckOnStart(v: Boolean) {
         checkOnStart = v
         settings.checkOnStart = v
-    }
-
-    fun changeAllowFailed(v: Boolean) {
-        allowFailed = v
-        settings.allowFailed = v
     }
 
     fun changeDownloadFirst(v: Boolean) {

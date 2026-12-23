@@ -127,9 +127,6 @@ pub struct Settings {
     pub dirs: Dirs,
     pub theme: String,
     pub check_on_startup: bool,
-    /// Use an Actions build from a run that failed (other jobs failing
-    /// does not always mean the file wanted is broken).
-    pub allow_failed_runs: bool,
     /// Download up to three apps at once when updating several.
     pub parallel_downloads: bool,
     /// A panel opens when the mouse rests on the window's edge.
@@ -160,7 +157,6 @@ impl Default for Settings {
             dirs: Dirs::default(),
             theme: "Iris".into(),
             check_on_startup: true,
-            allow_failed_runs: false,
             parallel_downloads: false,
             hover_opens: false,
             native_wayland: false,

@@ -80,7 +80,7 @@ pub struct Icon {
 pub trait Forge: Send {
     fn info(&self) -> anyhow::Result<RepoInfo>;
     fn offer(&self, channel: &Channel) -> anyhow::Result<Offer>;
-    fn resolve(&self, channel: &Channel, pattern: &str, allow_failed: bool) -> anyhow::Result<Remote>;
+    fn resolve(&self, channel: &Channel, pattern: &str) -> anyhow::Result<Remote>;
     fn download(
         &self,
         url: &str,
