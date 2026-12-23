@@ -1,8 +1,9 @@
 name: Build
 
 # Tests, then builds the Linux binary and the Android APK on every push: kept
-# as workflow artifacts (Yoink's own "dev builds" channel), and attached to
-# the release for v* tags.
+# as workflow artifacts (Yoink's own "dev builds" channel). A passing main also
+# replaces the files of the rolling "dev" pre-release, and a v* tag becomes a
+# release, for people without a GitHub account.
 
 on:
   push:
@@ -12,7 +13,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# Which build this is (About): this workflow's run number (never rename the file: that restarts the
+# count), release for a v* tag, else dev.
+env:
+  APP_BUILD: ${{ github.run_number }}
+  APP_CHANNEL: ${{ github.ref_type == 'tag' && 'release' || 'dev' }}
 
 jobs:
   build:
@@ -65,11 +72,6 @@ jobs:
           name: ${{ env.PKG }}
           path: ${{ env.PKG }}
           if-no-files-found: error
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ${{ env.PKG }}
 
   android:
     runs-on: ubuntu-latest
@@ -114,8 +116,32 @@ jobs:
           path: android/${{ env.APK }}
           if-no-files-found: error
           compression-level: 0
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  # It only publishes what was built above (.github/scripts/publish-release.sh).
+  publish:
+    needs: [build, android]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          files: android/${{ env.APK }}
+          path: artifacts
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP_NAME: Yoink
+        run: |
+          APP_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          export APP_VERSION
+          mkdir dist
+          cp artifacts/*/*.tar.gz artifacts/*/*.apk dist/
+          .github/scripts/publish-release.sh \
+            "Linux (x86_64)=dist/*.tar.gz" \
+            "Android=dist/*.apk"

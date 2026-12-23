@@ -29,6 +29,15 @@ Notes for Claude working on Yoink. See `README.md` for what the project is.
   Everything about finding, picking, checking and updating builds, sorting, removing and the
   options that apply to both should match.
 
+## Versions, builds and releases
+
+(owner, 2026-12-23) The version is in `Cargo.toml`, the build is the `build.yml` run number (never
+rename the file: that restarts the count; it is Android's `versionCode` too), the channel release, dev
+or local (`APP_BUILD` / `APP_CHANNEL`); About shows them. CI publishes a passing main to the rolling
+`dev` pre-release and a `v<version>` tag as a release (`.github/scripts/publish-release.sh`). Yoink has
+no separate update notice: it updates itself as an app in its own list. Keep Actions artifact names.
+Never create a version tag or release without asking.
+
 ## Lunar Magma, About and the licence
 
 - Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). The About dialog shows its logo: on the desktop from the options (`ui/about.slint`), on Android from the end of the options. Everything about the app (version, credits, paths, disclaimers) is in the dialog: Settings has only the button, no About section around it (owner, 2026-12-21).

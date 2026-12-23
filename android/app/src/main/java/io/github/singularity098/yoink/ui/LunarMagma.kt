@@ -31,19 +31,13 @@ import io.github.singularity098.yoink.BuildConfig
 fun AboutDialog(onDismiss: () -> Unit) {
     val look = LocalLook.current
     val uri = LocalUriHandler.current
-    // Dev builds have the commit in their version already.
-    val version = remember {
-        val short = BuildConfig.COMMIT.take(7)
-        "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})" +
-            if (short.isNotEmpty() && !BuildConfig.VERSION_NAME.endsWith(short)) ", commit $short" else ""
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.popup,
         title = { Text("Yoink", color = look.text) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Version $version", color = look.textDim, style = MaterialTheme.typography.bodyMedium)
+                Text(BuildConfig.VERSION_LINE, color = look.textDim, style = MaterialTheme.typography.bodyMedium)
                 Text("Installs and updates the apps published on GitHub.", color = look.text, style = MaterialTheme.typography.bodyMedium)
                 Text(
                     "To keep Yoink itself up to date, add singularity098/Yoink and pick Yoink-<version>-android-universal.apk " +

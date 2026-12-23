@@ -2560,11 +2560,12 @@ fn note_geometry(w: &slint::winit_030::winit::window::Window) {
     RESTORED.with(|r| r.set(Some(Geometry { position, width: size.width, height: size.height })));
 }
 
+/// About's line. CI sets APP_BUILD (its run number) and APP_CHANNEL (release or dev).
 fn version_label() -> String {
-    let commit = env!("YOINK_COMMIT");
-    if commit.len() >= 7 {
-        format!("{} ({})", crate::VERSION, &commit[..7])
-    } else {
-        crate::VERSION.to_string()
+    let version = crate::VERSION;
+    match (option_env!("APP_BUILD"), option_env!("APP_CHANNEL")) {
+        (Some(build), Some("dev")) => format!("Version {version} · Build {build} · Dev"),
+        (Some(build), _) => format!("Version {version} · Build {build}"),
+        _ => format!("Version {version} · Local build"),
     }
 }

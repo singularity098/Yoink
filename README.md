@@ -10,6 +10,15 @@ Android (Kotlin and Jetpack Compose), in
 
 ![Yoink's main window: twelve apps in two columns, each showing its repository, kind, source and version, all up to date](docs/screenshot.png)
 
+## Downloads
+
+No GitHub account needed:
+
+- [Latest release](https://github.com/singularity098/yoink/releases/latest)
+- [Development build](https://github.com/singularity098/yoink/releases/tag/dev): the newest code, less tested
+
+Once installed, Yoink keeps itself up to date (see below).
+
 ## Features
 
 - **Releases or Actions.** Follow tagged releases, pre-releases or the

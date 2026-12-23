@@ -41,6 +41,12 @@ android {
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = appVersion
         buildConfigField("String", "COMMIT", "\"$commit\"")
+        // What About says: CI's build number (APP_BUILD) and channel (APP_CHANNEL), or a local build.
+        val appBuild = System.getenv("APP_BUILD")
+        val devSuffix = if (System.getenv("APP_CHANNEL") == "dev") " · Dev" else ""
+        val number = System.getenv("YOINK_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: cargoVersion
+        val versionLine = "Version $number · " + if (appBuild.isNullOrEmpty()) "Local build" else "Build $appBuild$devSuffix"
+        buildConfigField("String", "VERSION_LINE", "\"$versionLine\"")
     }
 
     signingConfigs {
