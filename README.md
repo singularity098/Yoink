@@ -76,7 +76,10 @@ the newest run that has your file:
 - If a run is still going but your file is already uploaded (say the Linux
   build finished while Windows is still compiling), Yoink uses it.
 - If your file isn't uploaded yet, Yoink uses the previous run and tells you
-  a newer build is on its way.
+  a newer build is on its way. It then checks that one app again every
+  minute, and says so when the new build is ready (for up to 6 hours, while
+  Yoink's window is open; on Android, while Yoink is on screen). This needs a
+  token: without one, the checks would use up GitHub's hourly allowance.
 - A failed or cancelled run still offers the files its finished jobs
   uploaded (say the Linux build is fine but the macOS one failed), and Yoink
   tells you the run failed or was cancelled.

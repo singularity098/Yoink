@@ -59,6 +59,10 @@ class MainActivity : ComponentActivity() {
                 Installer.confirmations.collect { runCatching { startActivity(it) } }
             }
         }
+        // Apps with a build in progress are looked at again while Yoink is on screen.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchBuilds() }
+        }
         if (savedInstanceState == null && model.checkOnStart && model.apps.isNotEmpty()) model.checkAll()
 
         setContent {

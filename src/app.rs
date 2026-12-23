@@ -75,6 +75,30 @@ struct DepState {
     progress: Option<f32>,
 }
 
+impl DepState {
+    /// A newer build is in progress, its file not uploaded yet.
+    fn awaits_build(&self) -> bool {
+        self.remote.as_ref().is_some_and(|r| forge::awaits_build(&r.note))
+            || self.error.as_deref().is_some_and(forge::awaits_build)
+    }
+}
+
+/// How often an app with a build in progress is looked at again.
+const WATCH_EVERY: Duration = Duration::from_secs(60);
+/// When to stop looking (GitHub ends a job after 6 hours; a run waiting for
+/// an approval could otherwise be watched for days).
+const WATCH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+/// Failed looks in a row (no connection, say) before giving up.
+const WATCH_FAILURES: u32 = 5;
+
+/// An app looked at again every minute, as a build of it is in progress.
+struct Watch {
+    since: Instant,
+    /// The timer that counts: an older one that fires is ignored.
+    serial: u64,
+    failures: u32,
+}
+
 struct EditorState {
     app: LibApp,
     editing: bool,
@@ -131,6 +155,9 @@ pub struct App {
     confirm: Option<String>,
     busy: Option<Arc<AtomicBool>>,
     checking: usize,
+    /// The apps with a build in progress, by id.
+    watches: HashMap<String, Watch>,
+    watch_serial: u64,
     /// Yoink itself was updated (from the list): the executable a restart runs.
     restart_into: Option<PathBuf>,
     toast_serial: u64,
@@ -173,6 +200,8 @@ pub fn run() -> anyhow::Result<()> {
         confirm: None,
         busy: None,
         checking: 0,
+        watches: HashMap::new(),
+        watch_serial: 0,
         restart_into: None,
         toast_serial: 0,
         settings_dirty: false,
@@ -583,6 +612,13 @@ impl App {
         } else {
             (0, String::new())
         };
+        let mut note = st.remote.as_ref().map(|r| r.note.clone()).unwrap_or_default();
+        if self.watches.contains_key(&app.id) && forge::awaits_build(&note) {
+            // Short, as the list has little room for it.
+            note = note
+                .replace("a newer build", "waiting for a newer build")
+                .replace(") is in progress", ")");
+        }
         DepRow {
             label: d.label().into(),
             installed: installed.into(),
@@ -590,8 +626,8 @@ impl App {
             status: status.into(),
             tone,
             progress: st.progress.unwrap_or(-1.0),
-            note: st.remote.as_ref().map(|r| r.note.clone()).unwrap_or_default().into(),
-            note_stands_out: st.remote.as_ref().is_some_and(|r| crate::forge::note_stands_out(&r.note)),
+            note_stands_out: forge::note_stands_out(&note),
+            note: note.into(),
         }
     }
 
@@ -909,9 +945,127 @@ impl App {
                         }
                     }
                 }
+                // Checked afresh: a watch starts over.
+                a.watches.remove(&app.id);
+                a.watch(&app.id);
                 a.refresh_app(&app.id);
             });
         });
+    }
+
+    /// Looks at an app again in a minute while a build of it is in progress,
+    /// and stops once none is. Only with a token: without one, GitHub's
+    /// hourly allowance would soon be spent (and Actions builds can't be
+    /// downloaded anyway).
+    fn watch(&mut self, id: &str) {
+        let awaited = self
+            .library
+            .app(id)
+            .is_some_and(|app| app.deployments.iter().any(|d| self.awaits_build(id, &d.id)));
+        let over = self
+            .watches
+            .get(id)
+            .is_some_and(|w| w.since.elapsed() >= WATCH_FOR || w.failures >= WATCH_FAILURES);
+        if !awaited || over || self.token.is_none() {
+            self.watches.remove(id);
+            return;
+        }
+        self.watch_serial += 1;
+        let serial = self.watch_serial;
+        self.watches
+            .entry(id.to_string())
+            .or_insert_with(|| Watch { since: Instant::now(), serial, failures: 0 })
+            .serial = serial;
+        let id = id.to_string();
+        slint::Timer::single_shot(WATCH_EVERY, move || {
+            with_app(Box::new(move |a: &mut App| {
+                if a.watches.get(&id).is_some_and(|w| w.serial == serial) {
+                    a.look_again(&id);
+                }
+            }));
+        });
+    }
+
+    fn awaits_build(&self, app: &str, dep: &str) -> bool {
+        self.status
+            .get(&(app.to_string(), dep.to_string()))
+            .is_some_and(DepState::awaits_build)
+    }
+
+    /// Checks a watched app's awaited deployments, quietly: the list only
+    /// changes if what they offer did.
+    fn look_again(&mut self, id: &str) {
+        let Some(app) = self.library.app(id).cloned() else {
+            self.watches.remove(id);
+            return;
+        };
+        let deps: Vec<Deployment> =
+            app.deployments.iter().filter(|d| self.awaits_build(id, &d.id)).cloned().collect();
+        if deps.is_empty() || self.token.is_none() {
+            self.watches.remove(id);
+            self.refresh_app(id);
+            return;
+        }
+        let token = self.token.clone();
+        std::thread::spawn(move || {
+            let forge = forge::forge(&app.source, token);
+            let results: Vec<_> = deps
+                .into_iter()
+                .map(|d| {
+                    let r = forge.resolve(&d.channel, &d.pattern).map_err(|e| short(&e));
+                    (d, r)
+                })
+                .collect();
+            post(move |a| a.looked_again(&app, results));
+        });
+    }
+
+    fn looked_again(&mut self, app: &LibApp, results: Vec<(Deployment, Result<Remote, String>)>) {
+        let Some(now) = self.library.app(&app.id).cloned() else { return };
+        // Checked in full or edited meanwhile: that check has the say.
+        if now.source != app.source || !self.watches.contains_key(&app.id) {
+            return;
+        }
+        let mut new = Vec::new();
+        let mut failed = None;
+        for (d, r) in results {
+            let Some(dep) = now.deployments.iter().find(|x| x.id == d.id) else { continue };
+            if dep.channel != d.channel || dep.pattern != d.pattern {
+                continue;
+            }
+            let st = self.status.entry((app.id.clone(), d.id.clone())).or_default();
+            match r {
+                Ok(remote) => {
+                    if st.error.as_deref().is_some_and(forge::awaits_build) {
+                        st.error = None;
+                    }
+                    if st.remote.as_ref().map(|r| &r.key) != Some(&remote.key)
+                        && dep.installed.as_ref().map(|i| &i.key) != Some(&remote.key)
+                    {
+                        new.push(remote.version.clone());
+                    }
+                    st.remote = Some(remote);
+                }
+                Err(e) if forge::awaits_build(&e) => {
+                    st.remote = None;
+                    st.error = Some(e);
+                }
+                Err(e) => failed = Some((d.id, e)),
+            }
+        }
+        if let Some(w) = self.watches.get_mut(&app.id) {
+            w.failures = if failed.is_some() { w.failures + 1 } else { 0 };
+            // What is known stands until it gives up.
+            if let (Some((dep, e)), true) = (failed, w.failures >= WATCH_FAILURES) {
+                log::info!("{}: no longer looking for the build in progress: {e}", app.name);
+                self.status.entry((app.id.clone(), dep)).or_default().error = Some(e);
+            }
+        }
+        self.watch(&app.id);
+        self.refresh_app(&app.id);
+        if !new.is_empty() {
+            self.toast(&format!("{}: new build {} is ready", now.name, new.join(", ")), false);
+        }
     }
 
     /// Puts a freshly fetched repository icon in place for an app that
@@ -1436,6 +1590,7 @@ impl App {
     fn drop_app(&mut self, id: &str) {
         crate::ops::drop_app(&mut self.library, id);
         self.status.retain(|(a, _), _| a != id);
+        self.watches.remove(id);
         self.icons.remove(id);
     }
 
@@ -2055,6 +2210,7 @@ impl App {
             }
             // A changed deployment may resolve to another build.
             self.status.retain(|(a, _), _| *a != id);
+            self.watches.remove(&id);
         } else {
             self.library.apps.push(app);
         }

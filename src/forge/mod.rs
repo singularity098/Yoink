@@ -40,6 +40,12 @@ pub fn note_stands_out(note: &str) -> bool {
     note.contains("newer build")
 }
 
+/// Whether a build's note, or the error in place of a build, says one is
+/// being built whose file is not uploaded yet: worth looking again soon.
+pub fn awaits_build(text: &str) -> bool {
+    note_stands_out(text) || text.contains("is not uploaded yet")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChecksumSource {
     pub url: String,
@@ -149,6 +155,17 @@ pub fn find_checksum(text: &str, file_name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn awaited_builds() {
+        assert!(awaits_build("a newer build (#12) is in progress"));
+        assert!(awaits_build("a newer build (#12) is in progress; run #11 failed (this file is finished)"));
+        assert!(awaits_build("run #12 is in progress and app-* is not uploaded yet; no earlier build has it"));
+        // The file is there already.
+        assert!(!awaits_build("from run #12, still in progress (this file is finished)"));
+        assert!(!awaits_build("no artifact matching app-* in the last 30 runs"));
+        assert!(!awaits_build(""));
+    }
 
     #[test]
     fn checksums() {

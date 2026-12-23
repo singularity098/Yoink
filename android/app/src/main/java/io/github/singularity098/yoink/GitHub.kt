@@ -36,6 +36,15 @@ sealed class Channel {
     }
 }
 
+/** Whether a note says a newer build is on its way: shown highlighted, so it is not missed. */
+fun noteStandsOut(note: String) = note.contains("newer build")
+
+/**
+ * Whether a build's note, or the error in place of a build, says one is being
+ * built whose file is not uploaded yet: worth looking again soon.
+ */
+fun awaitsBuild(text: String) = noteStandsOut(text) || text.contains("is not uploaded yet")
+
 /** The build an app would install now. */
 data class Remote(
     /** A different key from the installed one is an update. */

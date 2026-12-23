@@ -5,15 +5,18 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -52,6 +55,9 @@ internal class Fetched(
     val notes: String,
 )
 
+/** An app looked at again every minute, as a build of it is in progress. Times are of [SystemClock.elapsedRealtime]. */
+data class Watch(val since: Long, val next: Long, val failures: Int = 0)
+
 enum class Status { NotInstalled, UpdateAvailable, UpToDate, Unknown }
 
 /** The orders the list can be sorted in, as on the desktop: the setting's value, the label. */
@@ -75,6 +81,12 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         const val WAITING = "Waiting to download"
         const val DOWNLOADED = "Downloaded, waiting to install"
         const val ICON_REFRESH = 24 * 60 * 60 * 1000L
+        /** How often an app with a build in progress is looked at again. */
+        const val WATCH_EVERY = 60_000L
+        /** When to stop looking (GitHub ends a job after 6 hours; a run awaiting approval could take days). */
+        const val WATCH_FOR = 6 * 60 * 60_000L
+        /** Failed looks in a row (no connection, say) before giving up. */
+        const val WATCH_FAILURES = 5
     }
 
     private val context get() = getApplication<Application>()
@@ -88,6 +100,8 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         private set
     val busy = mutableStateMapOf<String, Busy>()
     val present = mutableStateMapOf<String, Present>()
+    /** The apps with a build in progress, by id. */
+    val watched = mutableStateMapOf<String, Watch>()
     var checking by mutableStateOf(false)
         private set
     /** A plan waiting for the user to apply it. */
@@ -265,6 +279,80 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             null
         } finally {
             busy.remove(id)
+            // Checked afresh: a watch starts over.
+            watched.remove(id)
+            watch(id)
+        }
+    }
+
+    private fun awaitsBuild(a: AppEntry) = awaitsBuild(a.latest?.note.orEmpty()) || awaitsBuild(a.error)
+
+    /**
+     * Looks at an app again in a minute while a build of it is in progress, and
+     * stops once none is. Only with a token: without one, GitHub's hourly
+     * allowance would soon be spent (and Actions builds can't be downloaded anyway).
+     */
+    private fun watch(id: String, failures: Int = 0) {
+        val now = SystemClock.elapsedRealtime()
+        val since = watched[id]?.since ?: now
+        val a = app(id)
+        if (a == null || !awaitsBuild(a) || !hasToken || failures >= WATCH_FAILURES || now - since >= WATCH_FOR) {
+            watched.remove(id)
+        } else {
+            watched[id] = Watch(since, now + WATCH_EVERY, failures)
+        }
+    }
+
+    /** Looks at the watched apps again as each one's minute is up, until cancelled (Yoink leaving the screen). */
+    suspend fun watchBuilds() {
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            for (id in watched.filterValues { it.next <= now }.keys.toList()) {
+                // Being checked, downloaded or installed: its turn comes after.
+                if (busy[id] == null) lookAgain(id)
+            }
+            delay(2_000)
+        }
+    }
+
+    /** Checks a watched app quietly: its card only changes if what it offers did. */
+    private suspend fun lookAgain(id: String) {
+        val a = app(id)
+        val watch = watched[id] ?: return
+        if (a == null || !hasToken) {
+            watched.remove(id)
+            return
+        }
+        val result = try {
+            Result.success(withContext(Dispatchers.IO) { github(a).resolve(a.channel, a.pattern) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        // Checked in full, edited or removed meanwhile: that has the say.
+        val now = app(id) ?: return
+        if (watched[id] != watch || busy[id] != null || now.source != a.source ||
+            now.channel != a.channel || now.pattern != a.pattern
+        ) return
+        val remote = result.getOrNull()
+        if (remote != null) {
+            val error = if (awaitsBuild(now.error)) "" else now.error
+            if (remote != now.latest || error != now.error) update(id) { it.copy(latest = remote, error = error) }
+            watch(id)
+            if (remote.key != now.latest?.key && remote.key != now.installed?.key) {
+                message = "${now.name}: new build ${remote.version} is ready"
+            }
+            return
+        }
+        val error = result.exceptionOrNull()?.let { it.message ?: it.toString() }.orEmpty()
+        if (awaitsBuild(error)) {
+            if (error != now.error) update(id) { it.copy(error = error) }
+            watch(id)
+        } else {
+            // What is known stands until it gives up.
+            watch(id, watch.failures + 1)
+            if (id !in watched) update(id) { it.copy(error = error) }
         }
     }
 
@@ -542,6 +630,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
 
     private fun removeEntry(id: String) {
         apps = apps.filter { it.id != id }
+        watched.remove(id)
         library.save(apps)
         library.iconFile(id).delete()
         settings.setSavedApk(id, null)

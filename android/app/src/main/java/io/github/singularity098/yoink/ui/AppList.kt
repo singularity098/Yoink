@@ -60,6 +60,8 @@ import io.github.singularity098.yoink.AppEntry
 import io.github.singularity098.yoink.Sort
 import io.github.singularity098.yoink.Status
 import io.github.singularity098.yoink.YoinkModel
+import io.github.singularity098.yoink.awaitsBuild
+import io.github.singularity098.yoink.noteStandsOut
 
 @Composable
 fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Unit, onUninstall: (String) -> Unit) {
@@ -317,11 +319,15 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
                 if (busy.cancellable) RoundIconButton(Icons.Default.Close, "Cancel", { model.cancel(app.id) })
             }
         }
-        val note = app.latest?.note.orEmpty()
+        val note = app.latest?.note.orEmpty().let {
+            if (app.id in model.watched && awaitsBuild(it)) {
+                it.replace("a newer build", "waiting for a newer build").replace(") is in progress", ")")
+            } else it
+        }
         if (app.error.isNotEmpty() && busy == null) {
             Spacer(Modifier.height(8.dp))
             Dim(app.error, color = Palette.danger, modifier = Modifier.padding(end = 8.dp))
-        } else if (note.isNotEmpty() && busy == null && status != Status.UpToDate) {
+        } else if (note.isNotEmpty() && busy == null && (status != Status.UpToDate || noteStandsOut(note))) {
             Spacer(Modifier.height(8.dp))
             Dim(note, color = if (noteStandsOut(note)) Palette.warn else null, modifier = Modifier.padding(end = 8.dp))
         }

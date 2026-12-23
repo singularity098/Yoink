@@ -49,6 +49,7 @@ import io.github.singularity098.yoink.AppEntry
 import io.github.singularity098.yoink.Editor
 import io.github.singularity098.yoink.Pattern
 import io.github.singularity098.yoink.YoinkModel
+import io.github.singularity098.yoink.noteStandsOut
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

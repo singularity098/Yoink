@@ -48,6 +48,15 @@ class CoreTest {
     }
 
     @Test
+    fun awaitedBuilds() {
+        assertTrue(awaitsBuild("a newer build (#12) is in progress"))
+        assertTrue(awaitsBuild("run #12 is in progress and app-* is not uploaded yet; no earlier build has it"))
+        // The file is there already.
+        assertFalse(awaitsBuild("from run #12, still in progress (this file is finished)"))
+        assertFalse(awaitsBuild(""))
+    }
+
+    @Test
     fun checksums() {
         val h = "a".repeat(64)
         val g = "b".repeat(64)
