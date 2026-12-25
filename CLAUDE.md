@@ -25,7 +25,8 @@ Notes for Claude working on Yoink. See `README.md` for what the project is.
 - When finishing, say which platforms the change covers.
 - Known, intended differences: Android Yoink deals only in APKs and installs them itself (no
   AppImages, binaries, plugins, desktop entries, file types or folders per kind, and one
-  deployment per entry); the desktop has the command line, the keyring and window settings.
+  deployment per entry); the desktop has the command line, the keyring and window settings, and
+  the update check.
   Everything about finding, picking, checking and updating builds, sorting, removing and the
   options that apply to both should match.
 
@@ -34,8 +35,11 @@ Notes for Claude working on Yoink. See `README.md` for what the project is.
 (owner, 2026-12-23) The version is in `Cargo.toml`, the build is the `build.yml` run number (never
 rename the file: that restarts the count; it is Android's `versionCode` too), the channel release, dev
 or local (`APP_BUILD` / `APP_CHANNEL`); About shows them. CI publishes a passing main to the rolling
-`dev` pre-release and a `v<version>` tag as a release (`.github/scripts/publish-release.sh`). Yoink has
-no separate update notice: it updates itself as an app in its own list. Keep Actions artifact names.
+`dev` pre-release and a `v<version>` tag as a release (`.github/scripts/publish-release.sh`). Yoink updates
+itself as an app in its own list; the desktop app also has the update check of the owner's other
+apps (`src/update.rs`, owner, 2026-12-25; off by default in local builds; `update.json` in the
+config dir): it only notifies and links. Everything about it is in the About dialog, with a Check
+Now that checks at once. **Android has no update check.** Keep Actions artifact names.
 Never create a version tag or release without asking.
 
 ## Lunar Magma, About and the licence

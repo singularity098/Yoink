@@ -30,7 +30,9 @@ Once installed, Yoink keeps itself up to date (see below).
 - **No root needed.** Everything goes into folders in your home directory.
 - **Updates and removals are exact.** Yoink records every file it puts in
   place.
-- **Yoink updates itself**, as one of your apps.
+- **Yoink updates itself**, as one of your apps. The desktop app can also look once
+  a day whether there's a newer build and show a notice: turn that off, pick
+  development builds or check at once with Check Now in About.
 
 ## What it installs
 

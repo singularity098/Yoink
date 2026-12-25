@@ -349,6 +349,29 @@ export component MainWindow inherits Window {
         closed => { keys.focus(); }
     }
 
+    // ------------------------------------------- a newer build is out (under the toast)
+    if About.update-notice != "" && root.toast == "" && !About.shown: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 22px;
+        width: update-row.preferred-width;
+        height: update-row.preferred-height;
+        border-radius: 14px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #000000a0;
+        TouchArea {}
+        update-row := HorizontalLayout {
+            padding: 6px;
+            padding-left: 18px;
+            spacing: 8px;
+            Text { text: About.update-notice; color: Theme.text; vertical-alignment: center; }
+            BigButton { text: "Open"; clicked => { About.open-update(); } }
+            BigButton { text: "Dismiss"; clicked => { About.dismiss-update(); } }
+        }
+    }
+
     // ---------------------------------------------------------- the toast
     if root.toast != "": Rectangle {
         x: (root.width - self.width) / 2;

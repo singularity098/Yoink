@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::config::{self, tilde, Settings, DIR_INFO};
+use crate::update;
 use crate::detect;
 use crate::forge::{self, Offer, Remote, RepoInfo};
 use crate::library::{
@@ -164,6 +165,73 @@ pub struct App {
     settings_dirty: bool,
 }
 
+/// The build check the owner's apps share (see `update.rs`): a notice, and its settings and Check
+/// Now in About.
+/// Installing is still the job of Yoink's own entry in the list. The returned timer keeps it going.
+fn start_update_check(ui: &MainWindow) -> slint::Timer {
+    let watch = Rc::new(RefCell::new(update::Watch::new(
+        config::config_dir().join("update.json"),
+        "singularity098/yoink",
+        "Yoink",
+        crate::VERSION,
+    )));
+    let show = {
+        let ui = ui.as_weak();
+        let watch = watch.clone();
+        Rc::new(move || {
+            let Some(ui) = ui.upgrade() else { return };
+            let about = ui.global::<About>();
+            let shown = watch.borrow_mut().shown();
+            about.set_update_check(shown.check);
+            about.set_update_dev(shown.dev);
+            about.set_update_status(shown.status.into());
+            about.set_update_newer(shown.newer);
+            about.set_update_notice(shown.notice.into());
+        })
+    };
+    let about = ui.global::<About>();
+    about.on_set_update_check({
+        let (watch, show) = (watch.clone(), show.clone());
+        move |on| {
+            watch.borrow_mut().set_enabled(on);
+            show();
+        }
+    });
+    about.on_set_update_dev({
+        let (watch, show) = (watch.clone(), show.clone());
+        move |dev| {
+            watch.borrow_mut().set_dev(dev);
+            show();
+        }
+    });
+    about.on_check_update_now({
+        let (watch, show) = (watch.clone(), show.clone());
+        move || {
+            watch.borrow_mut().check_now();
+            show();
+        }
+    });
+    about.on_open_update({
+        let watch = watch.clone();
+        move || open_url(&watch.borrow().page_url())
+    });
+    about.on_dismiss_update({
+        let (watch, show) = (watch.clone(), show.clone());
+        move || {
+            watch.borrow_mut().dismiss();
+            show();
+        }
+    });
+    show();
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+        if watch.borrow_mut().tick() {
+            show();
+        }
+    });
+    timer
+}
+
 pub fn run() -> anyhow::Result<()> {
     let settings = Settings::load();
     // A restart (after updating Yoink) opens its window even while the old
@@ -219,6 +287,7 @@ pub fn run() -> anyhow::Result<()> {
         crate::single::listen(&config::config_dir())
     };
     connect(&ui);
+    let _update_timer = start_update_check(&ui);
     {
         let mut a = app.borrow_mut();
         a.init_ui();
@@ -314,7 +383,7 @@ fn connect(ui: &MainWindow) {
     });
 
     let about = ui.global::<About>();
-    about.set_version(version_label().into());
+    about.set_version(update::version_line(crate::VERSION, update::build(), update::channel()).into());
     about.on_open_page(|| open_url(env!("CARGO_PKG_REPOSITORY")));
 
     let p = ui.global::<Prefs>();
@@ -2560,12 +2629,3 @@ fn note_geometry(w: &slint::winit_030::winit::window::Window) {
     RESTORED.with(|r| r.set(Some(Geometry { position, width: size.width, height: size.height })));
 }
 
-/// About's line. CI sets APP_BUILD (its run number) and APP_CHANNEL (release or dev).
-fn version_label() -> String {
-    let version = crate::VERSION;
-    match (option_env!("APP_BUILD"), option_env!("APP_CHANNEL")) {
-        (Some(build), Some("dev")) => format!("Version {version} · Build {build} · Dev"),
-        (Some(build), _) => format!("Version {version} · Build {build}"),
-        _ => format!("Version {version} · Local build"),
-    }
-}

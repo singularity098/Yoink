@@ -19,6 +19,7 @@ pub mod plan;
 pub mod plasma;
 pub mod secret;
 mod single;
+mod update;
 
 slint::include_modules!();
 
