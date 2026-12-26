@@ -35,6 +35,21 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
+/// The item `pattern` means, of those whose name it matches: the shortest
+/// name, the first of equals. A pattern made from a plain name matches the
+/// longer ones built on it too (`App-*.AppImage`, from `App-1.2.AppImage`,
+/// also `App-1.2-arm64.AppImage`), and the plain one is the one picked.
+pub fn best_match<T>(
+    pattern: &str,
+    items: impl IntoIterator<Item = T>,
+    name: impl Fn(&T) -> &str,
+) -> Option<T> {
+    items
+        .into_iter()
+        .filter(|i| glob_match(pattern, name(i)))
+        .min_by_key(|i| name(i).chars().count())
+}
+
 fn version_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -56,6 +71,11 @@ fn hash_re() -> &'static Regex {
 /// the version (`tag`, with or without its `v`), other dotted version
 /// numbers, commit hashes and dates become `*`.
 pub fn derive(name: &str, tag: Option<&str>) -> String {
+    // Not a version, though `x86_64.7z` looks like it has one (64.7).
+    let (name, ext) = match name.len().checked_sub(3).map(|at| (name.get(..at), name.get(at..))) {
+        Some((Some(stem), Some(ext))) if ext.eq_ignore_ascii_case(".7z") => (stem, ext),
+        _ => (name, ""),
+    };
     let mut s = name.to_string();
     if let Some(tag) = tag {
         let bare = tag.trim_start_matches(['v', 'V']);
@@ -94,7 +114,7 @@ pub fn derive(name: &str, tag: Option<&str>) -> String {
         }
         out.push(ch);
     }
-    out
+    out + ext
 }
 
 #[cfg(test)]
@@ -115,6 +135,16 @@ mod tests {
     }
 
     #[test]
+    fn best_matches() {
+        let best = |p: &str, names: &[&'static str]| best_match(p, names.to_vec(), |n| n);
+        let electron = ["App-1.2.3-arm64.AppImage", "App-1.2.3.AppImage", "App-1.2.3-armv7l.AppImage"];
+        assert_eq!(best("App-*.AppImage", &electron), Some("App-1.2.3.AppImage"));
+        assert_eq!(best("App-*-arm64.AppImage", &electron), Some("App-1.2.3-arm64.AppImage"));
+        assert_eq!(best("a*", &["ab", "ac"]), Some("ab"));
+        assert_eq!(best("x*", &["ab"]), None);
+    }
+
+    #[test]
     fn derives() {
         assert_eq!(derive("Chippy-0.1.0-x86_64.AppImage", Some("v0.1.0")), "Chippy-*-x86_64.AppImage");
         assert_eq!(derive("tool-v1.2.3-linux.tar.gz", None), "tool-v*-linux.tar.gz");
@@ -123,6 +153,9 @@ mod tests {
         assert_eq!(derive("build-20261119-amd64.zip", None), "build-*-amd64.zip");
         assert_eq!(derive("app_2.0.0-rc1_amd64.AppImage", None), "app_*_amd64.AppImage");
         assert_eq!(derive("nightly-x86_64.AppImage", Some("nightly")), "nightly-x86_64.AppImage");
+        assert_eq!(derive("tool-linux-x86_64.7z", None), "tool-linux-x86_64.7z");
+        assert_eq!(derive("tool-1.2-x86_64.7z", Some("v1.2")), "tool-*-x86_64.7z");
+        assert_eq!(derive("é7z", None), "é7z");
         // The derived pattern matches the next version.
         let p = derive("Surge-XT-1.3.1-linux-x86_64.tar.gz", Some("release_xt_1.3.1"));
         assert!(glob_match(&p, "Surge-XT-1.3.4-linux-x86_64.tar.gz"), "{p}");

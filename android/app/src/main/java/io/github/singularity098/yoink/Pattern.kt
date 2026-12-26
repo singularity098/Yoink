@@ -30,6 +30,15 @@ object Pattern {
         return pi == p.length
     }
 
+    /**
+     * The item [pattern] means, of those whose name it matches: the shortest
+     * name, the first of equals. A pattern made from a plain name matches the
+     * longer ones built on it too (`App-*.apk`, from `App-1.2.apk`, also
+     * `App-1.2-debug.apk`), and the plain one is the one picked.
+     */
+    fun <T> best(pattern: String, items: Iterable<T>, name: (T) -> String): T? =
+        items.filter { matches(pattern, name(it)) }.minByOrNull { name(it).length }
+
     private val VERSION = Regex(
         """(?i)\d+(?:\.\d+)+(?:[-+.~_]?(?:alpha|beta|rc|dev|pre|nightly|snapshot)[.-]?\d*)?"""
     )
@@ -46,6 +55,8 @@ object Pattern {
      * numbers, commit hashes and dates become `*`.
      */
     fun derive(name: String, tag: String? = null): String {
+        // Not a version, though `x86_64.7z` looks like it has one (64.7).
+        if (name.endsWith(".7z", ignoreCase = true)) return derive(name.dropLast(3), tag) + name.takeLast(3)
         var s = name
         if (tag != null) {
             val bare = tag.trimStart('v', 'V')

@@ -22,14 +22,16 @@ Once installed, Yoink keeps itself up to date (see below).
 ## Features
 
 - **Releases or Actions.** Follow tagged releases, pre-releases or the
-  newest CI run of any workflow and branch.
+  newest CI run of any workflow and branch. Runs of pull requests from forks
+  are left out: their builds are not the repository's own.
 - **It picks the right file.** Yoink lists what a release offers and picks
   the likeliest build for your computer. The file you pick becomes a pattern
-  with its version numbers replaced by `*`, so later versions match.
+  with its version numbers replaced by `*`, so later versions match. When
+  several files match, the one with the shortest name is used.
 - **You see the plan first.** Nothing changes until you click **Apply**.
 - **No root needed.** Everything goes into folders in your home directory.
 - **Updates and removals are exact.** Yoink records every file it puts in
-  place.
+  place. A file another of your apps or deployments also uses stays.
 - **Yoink updates itself**, as one of your apps. The desktop app can also look once
   a day whether there's a newer build and show a notice: turn that off, pick
   development builds or check at once with Check Now in About.
@@ -227,6 +229,7 @@ yoink --version | --help
 - **`remove`** shows what it will delete first. `--keep-files` only stops
   managing the app; with `--deployment ID`, only that deployment goes.
 - **`options`** lists the options; `yoink options bin ~/bin` sets one.
+  Folders are full paths, or start with `~/`.
 - **`token set`** reads the token from stdin (`yoink token set < file`), so
   it stays out of your shell's history.
 - **`probe`** shows what a repository offers and which build a pattern
@@ -267,7 +270,8 @@ yoink add someone/tool --kind binary --install -y
 Commands that change your apps or options refuse to run while Yoink's
 window is open, because the window would undo their changes when it next
 saves. Close the window first (`list`, `info`, `check`, `probe` and
-`--dry-run` are fine any time).
+`--dry-run` are fine any time). A window opened while such a command runs
+waits for it to finish.
 
 Environment variables:
 

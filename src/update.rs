@@ -431,6 +431,7 @@ fn fetch(url: &str) -> Option<String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(20))
         .https_only(true)
+        .try_proxy_from_env(true)
         .user_agent(concat!(
             env!("CARGO_PKG_NAME"),
             "/",

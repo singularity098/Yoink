@@ -289,18 +289,35 @@ struct Ctx {
 }
 
 impl Ctx {
+    /// For a command that only looks: it writes nothing, as the window or
+    /// another command may be changing things.
     fn load() -> Ctx {
-        let mut library = Library::load();
-        if crate::ops::refresh_own_icon(&mut library) {
-            if let Err(e) = library.save() {
+        Ctx {
+            settings: Settings::load(),
+            library: Library::load(),
+            token: secret::load().map(|(t, _)| t),
+        }
+    }
+
+    /// For a command that changes things, the lock taken.
+    fn load_locked(_lock: &CliLock) -> Ctx {
+        let mut ctx = Ctx::load();
+        if crate::ops::refresh_own_icon(&mut ctx.library) {
+            if let Err(e) = ctx.library.save() {
                 log::warn!("could not save the library: {e:#}");
             }
         }
-        Ctx {
-            settings: Settings::load(),
-            library,
-            token: secret::load().map(|(t, _)| t),
+        ctx
+    }
+
+    /// Takes the lock, unless it is a dry run.
+    fn load_for(dry: bool) -> Result<(Ctx, Option<CliLock>)> {
+        if dry {
+            plan::OWN_STAGING.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok((Ctx::load(), None));
         }
+        let lock = CliLock::take()?;
+        Ok((Ctx::load_locked(&lock), Some(lock)))
     }
 
     fn forge(&self, source: &Source) -> Box<dyn forge::Forge> {
@@ -588,6 +605,8 @@ fn check(args: &[String]) -> Result<u8> {
         println!(
             "\n{}",
             match updates {
+                0 if failed == results.len() => "Nothing could be checked".to_string(),
+                0 if failed > 0 => format!("No updates found; {failed} could not be checked"),
                 0 => "Everything is up to date".to_string(),
                 1 => "1 update waiting: yoink update installs it".to_string(),
                 n => format!("{n} updates waiting: yoink update installs them"),
@@ -607,8 +626,7 @@ fn check(args: &[String]) -> Result<u8> {
 
 fn update_cmd(args: &[String]) -> Result<u8> {
     let p = parse(args, &[], &["force"])?;
-    let _lock = if p.flag("dry-run") { None } else { Some(CliLock::take()?) };
-    let mut ctx = Ctx::load();
+    let (mut ctx, _lock) = Ctx::load_for(p.flag("dry-run"))?;
     let ids = select(&ctx.library, &p.pos)?;
     if ids.is_empty() {
         println!("No apps yet: add one with yoink add OWNER/REPO");
@@ -724,14 +742,13 @@ fn update(ctx: &mut Ctx, ids: &[String], p: &Parsed) -> Result<u8> {
         println!("Nothing was changed");
         return Ok(1);
     }
-    let errors = apply(ctx, ready, &mut progress, None)?;
+    let errors = apply(ctx, ready, &mut progress)?;
     Ok(u8::from(!failed.is_empty() || errors > 0))
 }
 
-/// Applies tasks, records them in the library and saves it. With
-/// `remove_app`, the app goes from the library once everything went well.
-/// Returns how many failed.
-fn apply(ctx: &mut Ctx, mut tasks: Vec<Task>, progress: &mut Progress, remove_app: Option<&str>) -> Result<usize> {
+/// Applies tasks, records them in the library and saves it. Returns how
+/// many failed.
+fn apply(ctx: &mut Ctx, mut tasks: Vec<Task>, progress: &mut Progress) -> Result<usize> {
     // Yoink itself last, once everything else is in place.
     tasks.sort_by_key(|t| ctx.library.app(&t.app_id).is_some_and(|a| a.is_yoink()));
     let stops = ops::stop_dirs(&ctx.settings.dirs);
@@ -755,6 +772,9 @@ fn apply(ctx: &mut Ctx, mut tasks: Vec<Task>, progress: &mut Progress, remove_ap
         if let Some(_exe) = rec.yoink_exe {
             yoink_updated = Some(t.to.clone());
         }
+        // Each at once: what is in place stays known if this one is stopped
+        // before the rest are done.
+        ctx.library.save()?;
         match r {
             Ok(()) => ok += 1,
             Err(e) => {
@@ -763,10 +783,6 @@ fn apply(ctx: &mut Ctx, mut tasks: Vec<Task>, progress: &mut Progress, remove_ap
             }
         }
     }
-    if let (Some(id), 0) = (remove_app, errors) {
-        ops::drop_app(&mut ctx.library, id);
-    }
-    ctx.library.save()?;
     // Tell the desktop about new or removed entries and file types.
     crate::filetypes::Refresh::of(tasks.iter().flat_map(|t| t.touched())).run();
     if errors == 0 {
@@ -968,7 +984,7 @@ fn choose_file(
         }
         let kind = explicit_kind.unwrap_or_else(|| detect::guess_kind(&pat));
         ops::set_file(d, pat.clone(), kind);
-        let now = offer.and_then(|o| o.files.iter().find(|f| crate::pattern::glob_match(&pat, &f.name)));
+        let now = offer.and_then(|o| crate::pattern::best_match(&pat, &o.files, |f| &f.name));
         return Ok(now.map(|f| f.name.clone()));
     }
     let offer = offer.ok_or_else(|| anyhow!("could not see what {} offers: give the file with --pattern", d.channel.label()))?;
@@ -1004,9 +1020,9 @@ fn add(args: &[String]) -> Result<u8> {
     let [repo] = p.pos.as_slice() else { bail!("add needs one OWNER/REPO") };
     let source = Source::parse(repo).ok_or_else(|| anyhow!("{repo} is not a GitHub repository: type owner/name or its URL"))?;
     let custom_icon = p.value("icon").map(read_icon).transpose()?;
-    let _lock = CliLock::take()?;
-    let mut ctx = Ctx::load();
-    if let Some(existing) = ctx.library.apps.iter().find(|a| a.source == source) {
+    let lock = CliLock::take()?;
+    let mut ctx = Ctx::load_locked(&lock);
+    if let Some(existing) = ctx.library.apps.iter().find(|a| a.source.same(&source)) {
         if !p.flag("again") {
             bail!(
                 "{} is already in the list as {} ({}): yoink edit {} --new-deployment adds another deployment, --again adds it twice",
@@ -1079,14 +1095,14 @@ fn add(args: &[String]) -> Result<u8> {
             Err(e) => log::warn!("could not save the icon: {e:#}"),
         }
     }
+    ctx.library.apps.push(app.clone());
+    ctx.library.save()?;
     let d = &app.deployments[0];
     println!("Added {} ({}) from {}", app.name, app.id, source.label());
     println!("  {}: {}", d.label(), d.pattern);
     if let Some(f) = now {
         println!("  matches {f} now");
     }
-    ctx.library.apps.push(app);
-    ctx.library.save()?;
     if p.flag("install") {
         return update(&mut ctx, &[id], &p);
     }
@@ -1105,8 +1121,8 @@ fn edit(args: &[String]) -> Result<u8> {
         bail!("--follow-repo-icon goes with neither --icon nor --no-follow-repo-icon");
     }
     let custom_icon = p.value("icon").map(read_icon).transpose()?;
-    let _lock = CliLock::take()?;
-    let mut ctx = Ctx::load();
+    let lock = CliLock::take()?;
+    let mut ctx = Ctx::load_locked(&lock);
     let id = find_app(&ctx.library, sel)?;
     let mut app = ctx.library.app(&id).expect("found").clone();
     let mut changed = false;
@@ -1119,9 +1135,10 @@ fn edit(args: &[String]) -> Result<u8> {
         app.name = n.to_string();
         changed = true;
     }
+    // Its file is written last, once the other options turned out right.
+    let mut icon = None;
     if let Some((bytes, ext)) = custom_icon {
-        app.icon = Some(ops::save_icon(&app.id, app.icon.as_deref(), &bytes, ext)?);
-        app.icon_source = IconSource::Custom;
+        icon = Some((bytes, ext, IconSource::Custom));
         app.icon_auto = false;
         changed = true;
     }
@@ -1132,10 +1149,7 @@ fn edit(args: &[String]) -> Result<u8> {
     if p.flag("follow-repo-icon") {
         app.icon_auto = true;
         match ctx.forge(&app.source).icon()? {
-            Some(icon) => {
-                app.icon = Some(ops::save_icon(&app.id, app.icon.as_deref(), &icon.bytes, icon.ext)?);
-                app.icon_source = icon.source;
-            }
+            Some(i) => icon = Some((i.bytes, i.ext, i.source)),
             None => eprintln!("yoink: the repository has no icon, and its owner no avatar"),
         }
         changed = true;
@@ -1181,6 +1195,10 @@ fn edit(args: &[String]) -> Result<u8> {
     if !changed {
         bail!("nothing to change (see yoink --help for edit's options)");
     }
+    if let Some((bytes, ext, source)) = icon {
+        app.icon = Some(ops::save_icon(&app.id, app.icon.as_deref(), &bytes, ext)?);
+        app.icon_source = source;
+    }
     *ctx.library.app_mut(&id).expect("found") = app.clone();
     ctx.library.save()?;
     match shown_dep.and_then(|id| app.deployments.iter().find(|d| d.id == id)) {
@@ -1198,8 +1216,7 @@ fn edit(args: &[String]) -> Result<u8> {
 fn remove(args: &[String]) -> Result<u8> {
     let p = parse(args, &["deployment"], &["keep-files"])?;
     let [sel] = p.pos.as_slice() else { bail!("remove needs one APP") };
-    let _lock = if p.flag("dry-run") { None } else { Some(CliLock::take()?) };
-    let mut ctx = Ctx::load();
+    let (mut ctx, _lock) = Ctx::load_for(p.flag("dry-run"))?;
     let id = find_app(&ctx.library, sel)?;
     let app = ctx.library.app(&id).expect("found").clone();
     let dep = match p.value("deployment") {
@@ -1234,7 +1251,7 @@ fn remove(args: &[String]) -> Result<u8> {
         println!("{what} is no longer managed; its files stay");
         return Ok(0);
     }
-    let task = plan::removal(&app, dep.as_deref());
+    let task = plan::removal(&ctx.library, &app, dep.as_deref());
     let deletes = task.actions.iter().any(|a| matches!(a, plan::Action::Delete { .. }));
     print_plan(std::slice::from_ref(&task));
     if p.flag("dry-run") {
@@ -1250,7 +1267,7 @@ fn remove(args: &[String]) -> Result<u8> {
         return Ok(1);
     }
     let mut progress = Progress::new(p.flag("quiet"));
-    let errors = apply(&mut ctx, vec![task], &mut progress, None)?;
+    let errors = apply(&mut ctx, vec![task], &mut progress)?;
     if errors > 0 {
         return Ok(1);
     }
@@ -1274,6 +1291,7 @@ const FLAGS: &[(&str, &str)] = &[
     ("parallel-downloads", "download up to 3 apps at once when updating several (in the window)"),
     ("hover-opens", "open Options by resting the mouse on the window's edge"),
     ("native-wayland", "run the window on Wayland natively"),
+    ("single-instance", "a second start brings the open window forward"),
     ("theme", "the window's look"),
 ];
 
@@ -1284,6 +1302,7 @@ fn flag_slot<'a>(s: &'a mut Settings, key: &str) -> Option<&'a mut bool> {
         "parallel-downloads" => &mut s.parallel_downloads,
         "hover-opens" => &mut s.hover_opens,
         "native-wayland" => &mut s.native_wayland,
+        "single-instance" => &mut s.single_instance,
         _ => return None,
     })
 }
@@ -1346,6 +1365,7 @@ fn options(args: &[String]) -> Result<u8> {
             let mut s = Settings::load();
             let key = key.as_str();
             if DIR_INFO.iter().any(|d| d.0 == key) {
+                crate::config::check_dir(value)?;
                 s.dirs.set(key, value.trim().to_string());
             } else if key == "theme" {
                 let t = THEMES

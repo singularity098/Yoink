@@ -1,5 +1,6 @@
 package io.github.singularity098.yoink
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,6 +49,75 @@ class CoreTest {
     }
 
     @Test
+    fun derivesFor7z() {
+        assertEquals("tool-android-x86_64.7z", Pattern.derive("tool-android-x86_64.7z"))
+        assertEquals("tool-*-x86_64.7z", Pattern.derive("tool-1.2-x86_64.7z", "v1.2"))
+    }
+
+    @Test
+    fun bestMatches() {
+        val apks = listOf("App-1.2.3-debug.apk", "App-1.2.3.apk", "App-1.2.3-x86_64.apk")
+        fun best(p: String) = Pattern.best(p, apks) { it }
+        assertEquals("App-1.2.3.apk", best("App-*.apk"))
+        assertEquals("App-1.2.3-debug.apk", best("App-*-debug.apk"))
+        assertNull(best("x*"))
+        assertEquals("ab", Pattern.best("a*", listOf("ab", "ac")) { it })
+    }
+
+    @Test
+    fun forksRunsAreLeftOut() {
+        fun run(event: String, head: Long?) = GitHub.isOwnRun(
+            JSONObject().put("event", event).put("repository", JSONObject().put("id", 7))
+                .put("head_repository", head?.let { JSONObject().put("id", it) } ?: JSONObject.NULL)
+        )
+        assertTrue(run("push", 7))
+        assertTrue(run("pull_request", 7))
+        assertFalse(run("pull_request", 8))
+        assertFalse(run("pull_request_target", 8))
+        assertFalse(run("pull_request", null)) // a deleted fork
+        assertTrue(run("schedule", null))
+    }
+
+    @Test
+    fun checksumFiles() {
+        val names = listOf("App-arm64.apk", "App-arm64.apk.sha256sum", "App.apk", "SHA256SUMS.asc", "SHA256SUMS")
+        assertEquals("App-arm64.apk.sha256sum", GitHub.checksumFile(names, "App-arm64.apk"))
+        assertEquals("SHA256SUMS", GitHub.checksumFile(names, "App.apk"))
+        // Another file's own checksum says nothing about this one.
+        assertNull(GitHub.checksumFile(names.take(3), "App.apk"))
+        assertEquals("a_1.0_checksums.txt", GitHub.checksumFile(listOf("a.apk", "a_1.0_checksums.txt"), "a.apk"))
+        assertNull(GitHub.checksumFile(listOf("a.apk"), "a.apk"))
+    }
+
+    @Test
+    fun savedApksKeepApart() {
+        assertEquals("app-release.apk", ApkFolder.freeName("app-release.apk", emptySet()))
+        assertEquals("app-release (2).apk", ApkFolder.freeName("app-release.apk", setOf("app-release.apk")))
+        assertEquals("a (3).apk", ApkFolder.freeName("a.apk", setOf("a.apk", "a (2).apk")))
+    }
+
+    @Test
+    fun libraryRoundTripAndDamage() {
+        val dir = kotlin.io.path.createTempDirectory("yoink").toFile()
+        try {
+            val file = File(dir, "library.json")
+            val kept = File(dir, "library.json.unreadable")
+            val library = Library(file)
+            assertTrue(library.load().isEmpty())
+            val app = AppEntry("1", "o", "r", "R", Channel.Releases(), "r-*.apk", repicked = true)
+            library.save(listOf(app))
+            assertEquals(listOf(app), library.load())
+            assertFalse(kept.exists())
+            // Damaged: what was in it is kept aside, as the next save replaces it.
+            file.writeText("{ half a f")
+            assertTrue(library.load().isEmpty())
+            assertEquals("{ half a f", kept.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun awaitedBuilds() {
         assertTrue(awaitsBuild("a newer build (#12) is in progress"))
         assertTrue(awaitsBuild("run #12 is in progress and app-* is not uploaded yet; no earlier build has it"))
@@ -66,6 +136,8 @@ class CoreTest {
         assertNull(GitHub.findChecksum(text, "none"))
         assertEquals(h, GitHub.findChecksum("$h\n", "x"))
         assertEquals(h, GitHub.findChecksum("$h  dist/app.tar.gz", "app.tar.gz"))
+        assertEquals(h, GitHub.findChecksum("SHA256 (app.tar.gz) = $h\n", "app.tar.gz"))
+        assertNull(GitHub.findChecksum("SHA256 (app.tar.gz) = $h\n", "other.zip"))
     }
 
     @Test
@@ -74,6 +146,12 @@ class CoreTest {
         assertEquals("singularity098" to "Yoink", GitHub.parseSource("https://github.com/singularity098/Yoink.git"))
         assertEquals("o" to "r", GitHub.parseSource("github.com/o/r/releases/tag/v1"))
         assertEquals("o" to "r", GitHub.parseSource("git@github.com:o/r.git"))
+        assertEquals("o" to "r", GitHub.parseSource("https://github.com/o/r?tab=readme-ov-file"))
+        assertEquals("o" to "r", GitHub.parseSource("https://github.com/o/r/#usage"))
+        assertEquals("o" to "r", GitHub.parseSource("HTTPS://GitHub.com/o/r/"))
+        assertEquals("o" to "r", GitHub.parseSource("ssh://git@github.com/o/r.git"))
+        assertNull(GitHub.parseSource("https://gitlab.com/foo/bar"))
+        assertNull(GitHub.parseSource("a/.."))
         assertNull(GitHub.parseSource("nope"))
         assertNull(GitHub.parseSource("a b/c"))
     }

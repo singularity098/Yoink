@@ -4,11 +4,12 @@
 //! comes back to the UI thread through `post`.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -101,15 +102,63 @@ struct Watch {
 }
 
 struct EditorState {
+    /// Tells this opening of the editor from an earlier one, whose answers
+    /// may still arrive.
+    id: u64,
     app: LibApp,
     editing: bool,
     info: Option<RepoInfo>,
     offers: HashMap<String, Result<Offer, String>>,
+    /// The channels being asked for their offer.
+    loading: HashSet<String>,
+    /// The workflows listed: the repository's, and any a deployment has set
+    /// that is not (or not yet known to be) among them.
+    workflows: Vec<String>,
     selected: usize,
     /// A new icon to save with the app.
     icon: Option<(Vec<u8>, String, IconSource)>,
     fetch_serial: u64,
     icon_serial: u64,
+}
+
+impl EditorState {
+    fn new(id: u64, app: LibApp, editing: bool) -> EditorState {
+        EditorState {
+            id,
+            app,
+            editing,
+            info: None,
+            offers: HashMap::new(),
+            loading: HashSet::new(),
+            workflows: Vec::new(),
+            selected: 0,
+            icon: None,
+            fetch_serial: 0,
+            icon_serial: 0,
+        }
+    }
+
+    fn all_workflows(&self) -> Vec<String> {
+        let mut out = self.info.as_ref().map(|i| i.workflows.clone()).unwrap_or_default();
+        for d in &self.app.deployments {
+            if let Channel::Actions { workflow, .. } = &d.channel {
+                if !workflow.is_empty() && !out.contains(workflow) {
+                    out.push(workflow.clone());
+                }
+            }
+        }
+        out
+    }
+}
+
+/// What applying a plan came to: each task, the files put in place, how it went.
+type Applied = Vec<(Task, Vec<PathBuf>, Result<(), String>)>;
+
+/// A plan being applied. Its results are kept here, so they are recorded
+/// even when the window is closed before it is done.
+struct Applying {
+    thread: JoinHandle<()>,
+    results: Arc<Mutex<Option<Applied>>>,
 }
 
 struct Pending {
@@ -155,6 +204,10 @@ pub struct App {
     picking: Option<PickState>,
     confirm: Option<String>,
     busy: Option<Arc<AtomicBool>>,
+    applying: Option<Applying>,
+    /// A `yoink` command is changing the library: nothing here may until it
+    /// is done and what it did is loaded.
+    waiting: bool,
     checking: usize,
     /// The apps with a build in progress, by id.
     watches: HashMap<String, Watch>,
@@ -162,7 +215,7 @@ pub struct App {
     /// Yoink itself was updated (from the list): the executable a restart runs.
     restart_into: Option<PathBuf>,
     toast_serial: u64,
-    settings_dirty: bool,
+    editor_serial: u64,
 }
 
 /// The build check the owner's apps share (see `update.rs`): a notice, and its settings and Check
@@ -244,7 +297,14 @@ pub fn run() -> anyhow::Result<()> {
     crate::desktop::select_backend(settings.native_wayland, &settings.dirs);
     let ui = MainWindow::new()?;
     crate::icons::install(&ui);
-    plan::clear_staging();
+    // From here on, commands that change the library refuse to run. One that
+    // is running already is waited for.
+    let alone = crate::ops::window_open().is_none();
+    let _mark = crate::ops::WindowMark::set();
+    let command = crate::ops::command_running().is_some();
+    if alone && !command {
+        plan::clear_staging();
+    }
 
     let (token, token_store) = match secret::load() {
         Some((t, s)) => (Some(t), Some(s)),
@@ -267,15 +327,16 @@ pub fn run() -> anyhow::Result<()> {
         picking: None,
         confirm: None,
         busy: None,
+        applying: None,
+        waiting: command,
         checking: 0,
         watches: HashMap::new(),
         watch_serial: 0,
         restart_into: None,
         toast_serial: 0,
-        settings_dirty: false,
+        editor_serial: 0,
     }));
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
-    let _mark = crate::ops::WindowMark::set();
     // Later starts bring this window to the front.
     let _listening = {
         let window = ui.as_weak();
@@ -292,14 +353,13 @@ pub fn run() -> anyhow::Result<()> {
         let mut a = app.borrow_mut();
         a.init_ui();
         a.retire_menu_entry();
-        if crate::ops::refresh_own_icon(&mut a.library) {
-            a.save_library();
-        }
         if let Some(t) = a.token.clone() {
             check_token(t);
         }
-        if a.settings.check_on_startup {
-            a.check_all();
+        if a.waiting {
+            a.wait_for_command();
+        } else {
+            a.library_ready();
         }
     }
     {
@@ -341,6 +401,8 @@ pub fn run() -> anyhow::Result<()> {
     }
     slint::run_event_loop()?;
     if let Ok(mut a) = app.try_borrow_mut() {
+        // Closed while a plan was being applied: what it did is recorded.
+        a.finish_applying();
         a.remember_window();
         a.save_settings();
     }
@@ -377,7 +439,11 @@ fn connect(ui: &MainWindow) {
     });
     on!(apps, on_restart, |a| a.restart());
     on!(apps, on_cancel_busy, |a| {
-        if let Some(c) = &a.busy {
+        if a.waiting {
+            a.occupied();
+        } else if a.applying.is_some() {
+            a.toast("Files are being put in place: that is not stopped halfway", false);
+        } else if let Some(c) = &a.busy {
             c.store(true, Ordering::Relaxed);
         }
     });
@@ -566,12 +632,12 @@ fn check_token(token: String) {
     });
 }
 
-/// Starts `exe` on its own. Yoink's files are its own, so a missing
-/// executable bit is put back first (a plain copy can lose it); a folder
-/// mounted `noexec` still refuses, and says so.
 /// Set for the new Yoink a restart starts (see `run`).
 const RESTARTED: &str = "YOINK_RESTARTED";
 
+/// Starts `exe` on its own. Yoink's files are its own, so a missing
+/// executable bit is put back first (a plain copy can lose it); a folder
+/// mounted `noexec` still refuses, and says so.
 fn spawn_exe(exe: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(m) = std::fs::metadata(exe) {
@@ -855,7 +921,7 @@ impl App {
         let apps = ui.global::<Apps>();
         apps.set_updates(n as i32);
         apps.set_checking(self.checking > 0);
-        apps.set_busy(self.busy.is_some());
+        apps.set_busy(self.busy.is_some() || self.waiting);
         let count = self.library.apps.len();
         let sub = if count == 0 {
             String::new()
@@ -953,9 +1019,50 @@ impl App {
         }
     }
 
+    /// The start's work on the library.
+    fn library_ready(&mut self) {
+        if crate::ops::refresh_own_icon(&mut self.library) {
+            self.save_library();
+            self.refresh_rows();
+        }
+        if self.settings.check_on_startup {
+            self.check_all();
+        }
+    }
+
+    /// Looks every second whether the command running when the window opened
+    /// is done, then loads what it changed.
+    fn wait_for_command(&mut self) {
+        if crate::ops::command_running().is_some() {
+            self.set_busy_text("A yoink command is running…");
+            slint::Timer::single_shot(Duration::from_secs(1), || {
+                with_app(Box::new(|a: &mut App| a.wait_for_command()));
+            });
+            return;
+        }
+        self.waiting = false;
+        self.library = Library::load();
+        self.refresh_rows();
+        self.library_ready();
+    }
+
+    /// Whether something is under way that a change to the library would get
+    /// in the way of; says so.
+    fn occupied(&mut self) -> bool {
+        if self.waiting {
+            self.toast("A yoink command is changing your apps: wait for it to finish", false);
+        } else if self.busy.is_some() {
+            self.toast("Already working on something: wait for it to finish", false);
+        }
+        self.waiting || self.busy.is_some()
+    }
+
     // ------------------------------------------------------------ checking
 
     fn check_all(&mut self) {
+        if self.checking > 0 {
+            return;
+        }
         let ids: Vec<String> = self.library.apps.iter().map(|a| a.id.clone()).collect();
         for id in ids {
             self.check_app(&id);
@@ -966,7 +1073,7 @@ impl App {
         let Some(app) = self.library.app(id).cloned() else {
             return;
         };
-        if app.deployments.is_empty() {
+        if app.deployments.is_empty() || self.waiting {
             return;
         }
         for d in &app.deployments {
@@ -984,7 +1091,7 @@ impl App {
                 let r = forge
                     .resolve(&d.channel, &d.pattern)
                     .map_err(|e| short(&e));
-                results.push((d.id.clone(), r));
+                results.push((d.clone(), r));
             }
             let icon = if app.icon_auto && app.icon_source != IconSource::Custom {
                 forge
@@ -995,31 +1102,50 @@ impl App {
             } else {
                 None
             };
-            post(move |a| {
-                a.checking = a.checking.saturating_sub(1);
-                if let Some(icon) = icon {
-                    a.follow_icon(&app.id, icon);
-                }
-                for (dep, r) in results {
-                    let st = a.status.entry((app.id.clone(), dep)).or_default();
-                    st.checking = false;
-                    match r {
-                        Ok(remote) => {
-                            st.remote = Some(remote);
-                            st.error = None;
-                        }
-                        Err(e) => {
-                            st.remote = None;
-                            st.error = Some(e);
-                        }
-                    }
-                }
-                // Checked afresh: a watch starts over.
-                a.watches.remove(&app.id);
-                a.watch(&app.id);
-                a.refresh_app(&app.id);
-            });
+            post(move |a| a.checked(&app, results, icon));
         });
+    }
+
+    fn checked(
+        &mut self,
+        app: &LibApp,
+        results: Vec<(Deployment, Result<Remote, String>)>,
+        icon: Option<forge::Icon>,
+    ) {
+        self.checking = self.checking.saturating_sub(1);
+        // Removed, or edited (and so checked again) meanwhile: these answers
+        // are to an older question.
+        let now = self.library.app(&app.id).filter(|now| now.source == app.source).cloned();
+        let Some(now) = now else {
+            self.refresh_summary();
+            return;
+        };
+        if let Some(icon) = icon {
+            self.follow_icon(&app.id, icon);
+        }
+        for (d, r) in results {
+            let same = |x: &&Deployment| x.id == d.id && x.channel == d.channel && x.pattern == d.pattern;
+            if !now.deployments.iter().any(|x| same(&x)) {
+                continue;
+            }
+            let st = self.status.entry((app.id.clone(), d.id)).or_default();
+            st.checking = false;
+            match r {
+                Ok(remote) => {
+                    st.remote = Some(remote);
+                    st.error = None;
+                }
+                Err(e) => {
+                    st.remote = None;
+                    st.error = Some(e);
+                }
+            }
+        }
+        // Checked afresh: a watch starts over.
+        self.watches.remove(&app.id);
+        self.watch(&app.id);
+        self.refresh_app(&app.id);
+        self.refresh_summary();
     }
 
     /// Looks at an app again in a minute while a build of it is in progress,
@@ -1188,8 +1314,7 @@ impl App {
     /// Downloads, checks and unpacks the builds for `targets`, then shows the
     /// plan (or asks what only the user can decide first).
     fn prepare(&mut self, targets: Vec<(String, String)>, force: bool) {
-        if self.busy.is_some() {
-            self.toast("Already working on something: wait for it to finish", false);
+        if self.occupied() {
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1295,9 +1420,17 @@ impl App {
                 st.progress = None;
             }
         }
-        for (a, d, e) in &failed {
-            let st = self.status.entry((a.clone(), d.clone())).or_default();
-            st.error = Some(e.lines().next().unwrap_or("").to_string());
+        if !cancelled {
+            for (a, d, e) in &failed {
+                let st = self.status.entry((a.clone(), d.clone())).or_default();
+                st.error = Some(e.lines().next().unwrap_or("").to_string());
+            }
+        }
+        // What was fetched is the newest known, even if a check found
+        // another before.
+        for t in &ready {
+            let st = self.status.entry((t.app_id.clone(), t.dep_id.clone())).or_default();
+            st.remote = t.remote.clone().or(st.remote.take());
         }
         self.refresh_rows();
         if cancelled {
@@ -1441,7 +1574,9 @@ impl App {
             st.working = Some(if t.removal { "removing…" } else { "installing…" }.into());
         }
         self.refresh_rows();
-        std::thread::spawn(move || {
+        let done: Arc<Mutex<Option<Applied>>> = Arc::default();
+        let results = done.clone();
+        let thread = std::thread::spawn(move || {
             let mut results = Vec::new();
             for t in tasks {
                 let (placed, r) = plan::apply(&t, &stops);
@@ -1452,11 +1587,23 @@ impl App {
             }
             // Tell the desktop about new or removed entries and file types.
             crate::filetypes::Refresh::of(results.iter().flat_map(|(t, _, _)| t.touched())).run();
-            post(move |a| a.applied(results));
+            if let Ok(mut done) = done.lock() {
+                *done = Some(results);
+            }
+            post(|a| a.finish_applying());
         });
+        self.applying = Some(Applying { thread, results });
     }
 
-    fn applied(&mut self, results: Vec<(Task, Vec<PathBuf>, Result<(), String>)>) {
+    /// Records what the plan being applied did, waiting for it if needed.
+    fn finish_applying(&mut self) {
+        let Some(a) = self.applying.take() else { return };
+        let _ = a.thread.join();
+        let results = a.results.lock().ok().and_then(|mut r| r.take()).unwrap_or_default();
+        self.applied(results);
+    }
+
+    fn applied(&mut self, results: Applied) {
         self.busy = None;
         let pending = self.pending.take();
         let ui = self.ui();
@@ -1493,6 +1640,7 @@ impl App {
                             st.error = Some(e.lines().next().unwrap_or("").to_string());
                         }
                     }
+                    log::error!("{name}: {e}");
                     errors.push(format!("{name}: {e}"));
                 }
             }
@@ -1581,10 +1729,7 @@ impl App {
         crate::ops::apply_pick(&mut self.library, &s.current, &chosen);
         self.save_library();
         self.ui().global::<Picker>().set_shown(false);
-        for t in &s.ready {
-            plan::discard_staging(t);
-        }
-        // Prepare again: the downloads are kept in the cache.
+        // Prepare again: what is downloaded already is still in the cache.
         self.prepare(s.targets, s.force);
     }
 
@@ -1592,6 +1737,8 @@ impl App {
         let Some(s) = self.picking.take() else { return };
         self.ui().global::<Picker>().set_shown(false);
         let mut s = s;
+        // Not asked about again when a later question is answered.
+        s.targets.retain(|(a, d)| *a != s.current.app_id || *d != s.current.dep_id);
         if let Some(next) = s.queue.pop_front() {
             s.checked = vec![false; next.options.len()];
             s.current = next;
@@ -1609,6 +1756,9 @@ impl App {
     // ------------------------------------------------------------ removing
 
     fn ask_remove(&mut self, i: usize) {
+        if self.occupied() {
+            return;
+        }
         let Some(app) = self.library.apps.get(i) else { return };
         let files: usize = app
             .deployments
@@ -1636,10 +1786,13 @@ impl App {
     }
 
     fn remove_files(&mut self) {
+        if self.occupied() {
+            return;
+        }
         let Some(id) = self.confirm.take() else { return };
         self.ui().global::<Confirm>().set_shown(false);
         let Some(app) = self.library.app(&id) else { return };
-        let task = plan::removal(app, None);
+        let task = plan::removal(&self.library, app, None);
         self.show_plan(Pending {
             tasks: vec![task],
             remove_app: Some(id),
@@ -1647,6 +1800,9 @@ impl App {
     }
 
     fn forget_app(&mut self) {
+        if self.occupied() {
+            return;
+        }
         let Some(id) = self.confirm.take() else { return };
         self.ui().global::<Confirm>().set_shown(false);
         let name = self.library.app(&id).map(|a| a.name.clone()).unwrap_or_default();
@@ -1666,25 +1822,22 @@ impl App {
     // -------------------------------------------------------------- editor
 
     fn open_editor(&mut self, index: Option<usize>) {
+        if self.waiting {
+            self.occupied();
+            return;
+        }
         if self.busy.is_some() && index.is_some() {
             self.toast("Wait for the current work to finish before editing", false);
             return;
         }
         let ui = self.ui();
         let e = ui.global::<Editor>();
+        self.editor_serial += 1;
         let state = match index.and_then(|i| self.library.apps.get(i)) {
-            Some(app) => EditorState {
-                app: app.clone(),
-                editing: true,
-                info: None,
-                offers: HashMap::new(),
-                selected: 0,
-                icon: None,
-                fetch_serial: 0,
-                icon_serial: 0,
-            },
-            None => EditorState {
-                app: LibApp {
+            Some(app) => EditorState::new(self.editor_serial, app.clone(), true),
+            None => EditorState::new(
+                self.editor_serial,
+                LibApp {
                     id: String::new(),
                     name: String::new(),
                     source: Source::Github {
@@ -1698,14 +1851,8 @@ impl App {
                     description: String::new(),
                     deployments: Vec::new(),
                 },
-                editing: false,
-                info: None,
-                offers: HashMap::new(),
-                selected: 0,
-                icon: None,
-                fetch_serial: 0,
-                icon_serial: 0,
-            },
+                false,
+            ),
         };
         e.set_editing(state.editing);
         e.set_repo(if state.editing { state.app.source.label().into() } else { "".into() });
@@ -1716,6 +1863,8 @@ impl App {
         e.set_name(state.app.name.clone().into());
         e.set_icon_auto(state.app.icon_auto);
         e.set_icon_loading(false);
+        e.set_workflows(ModelRc::default());
+        e.set_default_branch("".into());
         self.editor = Some(state);
         self.editor_show_icon();
         self.editor_show_deps();
@@ -1779,10 +1928,11 @@ impl App {
         let ui = self.ui();
         let e = ui.global::<Editor>();
         let Some(ed) = &mut self.editor else { return };
-        let source = if ed.editing {
+        let typed = e.get_repo();
+        let source = if ed.editing && typed.as_str() == ed.app.source.label() {
             ed.app.source.clone()
         } else {
-            match Source::parse(&e.get_repo()) {
+            match Source::parse(&typed) {
                 Some(s) => s,
                 None => {
                     e.set_status("That is not a GitHub repository: type owner/name or paste its URL".into());
@@ -1791,24 +1941,13 @@ impl App {
                 }
             }
         };
-        if !ed.editing {
-            if let Some(existing) = self.library.apps.iter().find(|a| a.source == source) {
-                e.set_status(
-                    format!(
-                        "{} is already in the list as {}: add another deployment to it by editing it, or carry on to add it twice.",
-                        source.label(),
-                        existing.name
-                    )
-                    .into(),
-                );
-            } else {
-                e.set_status(format!("Looking up {}…", source.label()).into());
-            }
+        if !ed.editing || source != ed.app.source {
+            e.set_status(format!("Looking up {}…", source.label()).into());
             e.set_status_error(false);
         }
         e.set_busy(true);
         ed.fetch_serial += 1;
-        let serial = ed.fetch_serial;
+        let (id, serial) = (ed.id, ed.fetch_serial);
         let editing = ed.editing;
         let token = self.token.clone();
         std::thread::spawn(move || {
@@ -1825,13 +1964,13 @@ impl App {
             };
             let info = info.map_err(|e| short(&e));
             let icon = icon.ok().flatten();
-            post(move |a| a.editor_fetched(serial, source, info, icon, offers));
+            post(move |a| a.editor_fetched((id, serial), source, info, icon, offers));
         });
     }
 
     fn editor_fetched(
         &mut self,
-        serial: u64,
+        asked: (u64, u64),
         source: Source,
         info: Result<RepoInfo, String>,
         icon: Option<forge::Icon>,
@@ -1840,7 +1979,7 @@ impl App {
         let ui = self.ui();
         let e = ui.global::<Editor>();
         let Some(ed) = &mut self.editor else { return };
-        if ed.fetch_serial != serial {
+        if (ed.id, ed.fetch_serial) != asked {
             return;
         }
         e.set_busy(false);
@@ -1852,14 +1991,38 @@ impl App {
                 return;
             }
         };
+        // What was typed while it was looked up stays.
+        self.editor_commit();
+        let Some(ed) = &mut self.editor else { return };
+        let other = ed.app.source != source;
+        if other {
+            // Another repository than the one shown: nothing known of that
+            // one holds.
+            ed.offers.clear();
+            ed.loading.clear();
+            ed.icon_serial += 1;
+            e.set_icon_loading(false);
+        }
         for (c, o) in &offers {
             ed.offers.insert(channel_key(c), o.clone());
         }
-        if !ed.editing {
-            ed.app.source = source;
-            ed.app.name = info.name.clone();
+        if ed.editing {
+            if other {
+                e.set_status(format!("Its builds will come from {} once saved", source.label()).into());
+                e.set_status_error(false);
+                ed.app.source = source;
+                ed.app.description = info.description.clone();
+            }
+        } else {
+            if other {
+                ed.app.source = source;
+                ed.app.name = info.name.clone();
+                ed.app.deployments.clear();
+                ed.selected = 0;
+                ed.icon = None;
+                e.set_name(info.name.clone().into());
+            }
             ed.app.description = info.description.clone();
-            e.set_name(info.name.clone().into());
             if let Some(icon) = icon {
                 ed.icon = Some((icon.bytes, icon.ext.to_string(), icon.source));
             }
@@ -1879,27 +2042,23 @@ impl App {
                 ed.selected = 0;
             }
             let none = offers.iter().all(|(_, o)| o.as_ref().map(|o| o.files.is_empty()).unwrap_or(true));
-            e.set_status(
-                if none {
-                    format!(
-                        "Found {}{}. It offers no files in Releases or recent Actions runs yet.",
-                        info.name,
-                        if info.description.is_empty() { String::new() } else { format!(": {}", info.description) }
-                    )
-                } else {
-                    format!(
-                        "Found {}{}",
-                        info.name,
-                        if info.description.is_empty() { String::new() } else { format!(": {}", info.description) }
-                    )
-                }
-                .into(),
-            );
+            let mut found = format!("Found {}", info.name);
+            if !info.description.is_empty() {
+                found += &format!(": {}", info.description);
+            }
+            if none {
+                found += ". It offers no files in Releases or recent Actions runs yet.";
+            }
+            if let Some(existing) = self.library.apps.iter().find(|a| a.source.same(&ed.app.source)) {
+                found += &format!(
+                    "\nIt is already in the list as {}: add another deployment to it by editing it, or carry on to add it twice.",
+                    existing.name
+                );
+            }
+            e.set_status(found.into());
             e.set_status_error(false);
         }
         e.set_default_branch(info.default_branch.clone().into());
-        let wf: Vec<SharedString> = info.workflows.iter().map(|w| w.into()).collect();
-        e.set_workflows(ModelRc::new(VecModel::from(wf)));
         ed.info = Some(info);
         e.set_fetched(true);
         self.editor_show_icon();
@@ -1926,10 +2085,17 @@ impl App {
     }
 
     /// The selected deployment into the form.
-    fn editor_show_dep(&self) {
-        let Some(ed) = &self.editor else { return };
+    fn editor_show_dep(&mut self) {
         let ui = self.ui();
         let e = ui.global::<Editor>();
+        let Some(ed) = &mut self.editor else { return };
+        let workflows = ed.all_workflows();
+        if workflows != ed.workflows {
+            let shown: Vec<SharedString> = workflows.iter().map(|w| w.into()).collect();
+            e.set_workflows(ModelRc::new(VecModel::from(shown)));
+            ed.workflows = workflows;
+        }
+        let ed = &*ed;
         let Some(d) = ed.app.deployments.get(ed.selected) else {
             e.set_cands(ModelRc::default());
             return;
@@ -1941,12 +2107,7 @@ impl App {
             }
             Channel::Actions { workflow, branch } => {
                 e.set_channel(1);
-                let idx = ed
-                    .info
-                    .as_ref()
-                    .and_then(|i| i.workflows.iter().position(|w| w == workflow))
-                    .map(|i| i as i32)
-                    .unwrap_or(-1);
+                let idx = ed.workflows.iter().position(|w| w == workflow).map_or(-1, |i| i as i32);
                 e.set_workflow(idx);
                 e.set_branch(branch.clone().into());
             }
@@ -2008,13 +2169,9 @@ impl App {
                 e.set_offer_version(o.version.clone().into());
                 e.set_offer_note(o.note.clone().into());
                 e.set_offer_note_stands_out(crate::forge::note_stands_out(&o.note));
-                let sel = o
-                    .files
-                    .iter()
-                    .position(|f| !d.pattern.is_empty() && pattern::glob_match(&d.pattern, &f.name))
-                    .map(|i| i as i32)
-                    .unwrap_or(-1);
-                e.set_cand(sel);
+                // The one that would be used.
+                let sel = pattern::best_match(&d.pattern, o.files.iter().enumerate(), |(_, f)| &f.name);
+                e.set_cand(sel.map_or(-1, |(i, _)| i as i32));
             }
         }
     }
@@ -2025,12 +2182,11 @@ impl App {
         let e = ui.global::<Editor>();
         let Some(ed) = &mut self.editor else { return };
         ed.app.name = e.get_name().trim().to_string();
-        let workflows = ed.info.as_ref().map(|i| i.workflows.clone()).unwrap_or_default();
         let Some(d) = ed.app.deployments.get_mut(ed.selected) else { return };
         d.channel = if e.get_channel() == 1 {
             let w = e.get_workflow();
             Channel::Actions {
-                workflow: if w >= 0 { workflows.get(w as usize).cloned().unwrap_or_default() } else { String::new() },
+                workflow: usize::try_from(w).ok().and_then(|w| ed.workflows.get(w).cloned()).unwrap_or_default(),
                 branch: e.get_branch().trim().to_string(),
             }
         } else {
@@ -2060,19 +2216,27 @@ impl App {
             self.editor_show_dep();
             return;
         }
+        let asked = ed.loading.insert(key.clone());
         let source = ed.app.source.clone();
+        let id = ed.id;
         let token = self.token.clone();
         self.editor_show_deps();
         self.editor_show_dep();
+        if !asked {
+            return;
+        }
         std::thread::spawn(move || {
             let r = forge::forge(&source, token).offer(&channel).map_err(|e| short(&e));
             post(move |a| {
-                if let Some(ed) = &mut a.editor {
-                    ed.offers.insert(key, r);
-                    a.editor_auto_pick();
-                    a.editor_show_deps();
-                    a.editor_show_dep();
+                let Some(ed) = &mut a.editor else { return };
+                // Another app's by now, or another repository's.
+                if ed.id != id || ed.app.source != source {
+                    return;
                 }
+                ed.loading.remove(&key);
+                ed.offers.insert(key, r);
+                // Shows it, or asks for what the form has been set to since.
+                a.editor_load_offer();
             });
         });
     }
@@ -2160,16 +2324,17 @@ impl App {
             return;
         }
         let d = ed.app.deployments.remove(i);
+        if i < ed.selected {
+            ed.selected -= 1;
+        }
+        ed.selected = ed.selected.min(ed.app.deployments.len() - 1);
         if d.installed.is_some() {
             let n = d.installed.as_ref().map(|x| x.files.len()).unwrap_or(0);
             let msg = format!(
                 "Its {n} installed file{} stay where they are once saved",
                 if n == 1 { "" } else { "s" }
             );
-            ed.selected = ed.selected.min(ed.app.deployments.len() - 1);
             self.toast(&msg, false);
-        } else {
-            ed.selected = ed.selected.min(ed.app.deployments.len() - 1);
         }
         self.editor_show_deps();
         self.editor_show_dep();
@@ -2177,7 +2342,8 @@ impl App {
     }
 
     fn editor_choose_icon(&mut self) {
-        std::thread::spawn(|| {
+        let Some(id) = self.editor.as_ref().map(|ed| ed.id) else { return };
+        std::thread::spawn(move || {
             let file = rfd::FileDialog::new()
                 .set_title("Pick an icon")
                 .add_filter("Images", &["png", "svg", "jpg", "jpeg"])
@@ -2185,7 +2351,14 @@ impl App {
             let Some(file) = file else { return };
             let bytes = std::fs::read(&file).ok();
             post(move |a| {
-                let Some(bytes) = bytes else { return };
+                // Closed since, or open for another app.
+                if a.editor.as_ref().map(|ed| ed.id) != Some(id) {
+                    return;
+                }
+                let Some(bytes) = bytes else {
+                    a.toast("Could not read that file", true);
+                    return;
+                };
                 let Some(ext) = forge::image_ext(&bytes) else {
                     a.toast("That is not a PNG, JPEG or SVG image", true);
                     return;
@@ -2210,14 +2383,14 @@ impl App {
         let Some(ed) = &mut self.editor else { return };
         let source = ed.app.source.clone();
         ed.icon_serial += 1;
-        let serial = ed.icon_serial;
+        let asked = (ed.id, ed.icon_serial);
         self.ui().global::<Editor>().set_icon_loading(true);
         let token = self.token.clone();
         std::thread::spawn(move || {
             let icon = forge::forge(&source, token).icon().map_err(|e| short(&e));
             post(move |a| {
                 let Some(ed) = &mut a.editor else { return };
-                if ed.icon_serial != serial {
+                if (ed.id, ed.icon_serial) != asked {
                     return;
                 }
                 a.ui().global::<Editor>().set_icon_loading(false);
@@ -2352,13 +2525,18 @@ impl App {
     fn save_settings(&mut self) {
         if let Err(e) = self.settings.save() {
             log::warn!("could not save the settings: {e:#}");
+            self.toast(&format!("Could not save the options: {e:#}"), true);
         }
-        self.settings_dirty = false;
     }
 
     fn set_dir(&mut self, id: &str, path: &str) {
         let path = path.trim().to_string();
         if self.settings.dirs.get(id) == path {
+            return;
+        }
+        if let Err(e) = config::check_dir(&path) {
+            self.toast(&e.to_string(), true);
+            self.sync_prefs();
             return;
         }
         self.settings.dirs.set(id, path);
@@ -2492,6 +2670,9 @@ impl App {
     }
 
     fn restart(&mut self) {
+        if self.occupied() {
+            return;
+        }
         // The new version first, else what runs now (as it was started).
         let mut candidates: Vec<PathBuf> = Vec::new();
         for p in self.restart_into.iter().cloned().chain(plan::running_exe()) {

@@ -261,7 +261,8 @@ pub fn guess_kind(name: &str) -> Kind {
 pub fn suitability(name: &str) -> Option<i32> {
     let n = name.to_ascii_lowercase();
     let junk = [
-        ".sha256", ".sha256sum", ".sha512", ".md5", ".sig", ".asc", ".minisig", ".sbom",
+        ".sha256", ".sha256sum", ".sha512", ".sha512sum", ".sha1", ".md5", ".md5sum", ".sig", ".asc",
+        ".minisig", ".sigstore", ".cosign", ".sbom", ".spdx", ".zsync", ".delta", ".patch",
         ".json", ".txt", ".pem", ".crt", ".blockmap", ".yml", ".yaml", ".msi", ".exe", ".dmg",
         ".pkg", ".msix", ".appx", ".deb", ".rpm", ".snap", ".flatpak", ".nupkg",
     ];
@@ -272,8 +273,10 @@ pub fn suitability(name: &str) -> Option<i32> {
         return None;
     }
     let mut score = 0;
-    let other_os = ["windows", "win64", "win32", "-win.", "_win.", "macos", "darwin", "osx", "-mac", "_mac", "apple", "freebsd", "ios"];
-    if other_os.iter().any(|o| n.contains(o)) {
+    let other_os = ["windows", "win64", "win32", "-win.", "_win.", "macos", "darwin", "osx", "-mac", "_mac", "apple", "freebsd"];
+    // As a word: not the end of "studios".
+    let ios = n.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "ios");
+    if ios || other_os.iter().any(|o| n.contains(o)) {
         score -= 50;
     }
     if n.contains("linux") {
@@ -341,6 +344,9 @@ mod tests {
         }
         assert_eq!(suitability("SHA256SUMS.txt"), None);
         assert_eq!(suitability("setup.exe"), None);
+        assert_eq!(suitability("app-linux-x86_64.AppImage.zsync"), None);
+        assert_eq!(suitability("studios-linux.zip"), suitability("studioz-linux.zip"));
+        assert!(suitability("app-ios.zip") < suitability("app-linux.zip"));
     }
 
     #[test]

@@ -62,6 +62,8 @@ data class AppEntry(
     val icon: String = ICON_AUTO,
     /** When the icon was last fetched from the repository. */
     val iconAt: Long = 0,
+    /** Another file was picked since the last install: the next build may be another package. */
+    val repicked: Boolean = false,
 ) {
     val source get() = "$owner/$repo"
     val web get() = "https://github.com/$owner/$repo"
@@ -74,7 +76,7 @@ data class AppEntry(
         .put("latest", latest?.toJson() ?: JSONObject.NULL)
         .put("error", error)
         .put("pending", pending?.toJson() ?: JSONObject.NULL)
-        .put("icon", icon).put("icon_at", iconAt)
+        .put("icon", icon).put("icon_at", iconAt).put("repicked", repicked)
 
     companion object {
         fun fromJson(o: JSONObject) = AppEntry(
@@ -92,6 +94,7 @@ data class AppEntry(
             pending = Installed.fromJson(o.optJSONObject("pending")),
             icon = o.optString("icon").ifEmpty { ICON_AUTO },
             iconAt = o.optLong("icon_at"),
+            repicked = o.optBoolean("repicked"),
         )
 
         const val ICON_AUTO = "auto"
@@ -102,11 +105,19 @@ data class AppEntry(
 
 /** The apps, in `files/library.json`. */
 class Library(private val file: File) {
-    fun load(): List<AppEntry> = runCatching {
+    /** The apps saved. A file that can't be read (whole) is kept as `library.json.unreadable`: saving replaces it. */
+    fun load(): List<AppEntry> {
         if (!file.exists()) return emptyList()
-        val arr = JSONObject(file.readText()).optJSONArray("apps") ?: JSONArray()
-        (0 until arr.length()).mapNotNull { i -> runCatching { AppEntry.fromJson(arr.getJSONObject(i)) }.getOrNull() }
-    }.getOrDefault(emptyList())
+        var damaged = false
+        val apps = runCatching {
+            val arr = JSONObject(file.readText()).optJSONArray("apps") ?: JSONArray()
+            (0 until arr.length()).mapNotNull { i ->
+                runCatching { AppEntry.fromJson(arr.getJSONObject(i)) }.onFailure { damaged = true }.getOrNull()
+            }
+        }.onFailure { damaged = true }.getOrDefault(emptyList())
+        if (damaged) runCatching { file.copyTo(File(file.path + ".unreadable"), overwrite = true) }
+        return apps
+    }
 
     fun save(apps: List<AppEntry>) {
         val arr = JSONArray()

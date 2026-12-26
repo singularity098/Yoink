@@ -30,9 +30,15 @@ export component Tip {
     in property <bool> hover;
     in property <bool> pressed;
     property <int> mine: -1;
+    property <length> found-x;
+    property <length> found-y;
 
     function update() {
-        if root.hover && !root.pressed && root.text != "" && !Theme.mobile {
+        // Not for a control that isn't where the mouse came onto it: one
+        // taken away by its own click (a removed row's button) is told of
+        // the release after it has lost its place.
+        if root.hover && !root.pressed && root.text != "" && !Theme.mobile
+            && root.absolute-position.x == root.found-x && root.absolute-position.y == root.found-y {
             Tips.serial += 1;
             root.mine = Tips.serial;
             Tips.x = root.absolute-position.x;
@@ -44,7 +50,11 @@ export component Tip {
             Tips.text = "";
         }
     }
-    changed hover => { root.update(); }
+    changed hover => {
+        root.found-x = root.absolute-position.x;
+        root.found-y = root.absolute-position.y;
+        root.update();
+    }
     changed pressed => { root.update(); }
     // A tip that changes while it shows (a button whose meaning flips).
     changed text => {

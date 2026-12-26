@@ -11,13 +11,16 @@ use serde::Deserialize;
 use super::{image_ext, Candidate, ChecksumSource, Forge, Icon, Offer, Remote, RepoInfo};
 use crate::http::{self, Auth};
 use crate::library::{Channel, IconSource};
-use crate::pattern::glob_match;
+use crate::pattern::best_match;
 
 const API: &str = "https://api.github.com";
 /// Hosts the token may be sent to.
 const HOSTS: &[&str] = &["api.github.com"];
 /// How far back to look for a release or run with the file wanted.
 const LOOK_BACK: usize = 15;
+/// How many runs are asked for: more than are looked into, as those of pull
+/// requests from forks are left out.
+const RUNS_ASKED: usize = 40;
 
 pub struct GitHub {
     owner: String,
@@ -92,6 +95,32 @@ struct RunJson {
     name: Option<String>,
     html_url: String,
     created_at: String,
+    #[serde(default)]
+    event: String,
+    #[serde(default)]
+    repository: Option<RepoRef>,
+    /// Where the code it built is from: a fork, for one's pull request
+    /// (null once the fork is deleted).
+    #[serde(default)]
+    head_repository: Option<RepoRef>,
+}
+
+#[derive(Deserialize)]
+struct RepoRef {
+    id: u64,
+}
+
+impl RunJson {
+    /// Whether the run built the repository's own code. GitHub lists the runs
+    /// of a fork's pull request under the fork's branch name, so one from a
+    /// fork's `main` is among those of `main`: its files are whatever the
+    /// fork's owner made them, never to be installed.
+    fn is_own(&self) -> bool {
+        match (&self.repository, &self.head_repository) {
+            (Some(r), Some(h)) => r.id == h.id,
+            _ => !self.event.starts_with("pull_request"),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -153,6 +182,22 @@ impl GitHub {
         http::get_json(&self.api(&format!("/releases?per_page={LOOK_BACK}")), &self.auth)
     }
 
+    /// The releases a channel takes, newest first (none: an empty list).
+    fn wanted_releases(&self, prerelease: bool) -> anyhow::Result<Vec<ReleaseJson>> {
+        let mut releases = self.releases()?;
+        releases.retain(|r| Self::release_wanted(r, prerelease));
+        if releases.is_empty() && !prerelease {
+            // The stable one can be further back than was looked, behind many
+            // pre-releases: GitHub finds it itself (404: there is none).
+            match http::get_json(&self.api("/releases/latest"), &self.auth) {
+                Ok(r) => releases.push(r),
+                Err(e) if http::status_of(&e) == Some(404) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(releases)
+    }
+
     fn runs(&self, workflow: &str, branch: &str) -> anyhow::Result<Vec<RunJson>> {
         let branch = if branch.is_empty() {
             self.repo_json()?.default_branch
@@ -164,13 +209,19 @@ impl GitHub {
         } else {
             self.api(&format!("/actions/workflows/{}/runs", enc(workflow)))
         };
-        let url = format!("{base}?branch={}&per_page={LOOK_BACK}", enc(&branch));
-        Ok(http::get_json::<RunsJson>(&url, &self.auth)?.workflow_runs)
+        let url = format!("{base}?branch={}&per_page={RUNS_ASKED}", enc(&branch));
+        let mut runs = http::get_json::<RunsJson>(&url, &self.auth)?.workflow_runs;
+        runs.retain(RunJson::is_own);
+        runs.truncate(LOOK_BACK);
+        Ok(runs)
     }
 
     fn artifacts(&self, run: u64) -> anyhow::Result<Vec<ArtifactJson>> {
         let url = self.api(&format!("/actions/runs/{run}/artifacts?per_page=100"));
-        Ok(http::get_json::<ArtifactsJson>(&url, &self.auth)?.artifacts)
+        let mut artifacts = http::get_json::<ArtifactsJson>(&url, &self.auth)?.artifacts;
+        // Newest first: a run that was run again can have a name twice.
+        artifacts.sort_by_key(|a| std::cmp::Reverse(a.id));
+        Ok(artifacts)
     }
 
     fn release_wanted(r: &ReleaseJson, prerelease: bool) -> bool {
@@ -178,23 +229,8 @@ impl GitHub {
     }
 
     fn checksum_for(&self, r: &ReleaseJson, asset: &AssetJson) -> Option<ChecksumSource> {
-        let lower = asset.name.to_ascii_lowercase();
-        let own = [format!("{lower}.sha256"), format!("{lower}.sha256sum")];
-        let shared = |n: &str| {
-            n.contains("sha256") && (n.contains("sum") || n.ends_with(".txt"))
-                || n == "checksums.txt"
-                || n.ends_with("checksums.txt")
-        };
-        let found = r
-            .assets
-            .iter()
-            .find(|a| own.contains(&a.name.to_ascii_lowercase()))
-            .or_else(|| {
-                r.assets
-                    .iter()
-                    .find(|a| a.id != asset.id && shared(&a.name.to_ascii_lowercase()))
-            })?;
-        Some(self.asset_source(found))
+        let names: Vec<&str> = r.assets.iter().map(|a| a.name.as_str()).collect();
+        checksum_file(&names, &asset.name).map(|i| self.asset_source(&r.assets[i]))
     }
 
     /// How to download an asset: through the API (works for private
@@ -214,11 +250,7 @@ impl GitHub {
     }
 
     fn resolve_release(&self, prerelease: bool, pattern: &str) -> anyhow::Result<Remote> {
-        let releases = self.releases()?;
-        let wanted: Vec<&ReleaseJson> = releases
-            .iter()
-            .filter(|r| Self::release_wanted(r, prerelease))
-            .collect();
+        let wanted = self.wanted_releases(prerelease)?;
         if wanted.is_empty() {
             bail!(
                 "no {}releases published",
@@ -226,7 +258,7 @@ impl GitHub {
             );
         }
         for (i, r) in wanted.iter().enumerate() {
-            let Some(asset) = r.assets.iter().find(|a| glob_match(pattern, &a.name)) else {
+            let Some(asset) = best_match(pattern, &r.assets, |a| &a.name) else {
                 continue;
             };
             let src = self.asset_source(asset);
@@ -277,10 +309,8 @@ impl GitHub {
                 continue;
             }
             let artifacts = self.artifacts(run.id)?;
-            let Some(a) = artifacts
-                .iter()
-                .find(|a| !a.expired && glob_match(pattern, &a.name))
-            else {
+            let fresh = artifacts.iter().filter(|a| !a.expired);
+            let Some(a) = best_match(pattern, fresh, |a| &a.name) else {
                 // Still building (this file not uploaded yet): the one
                 // before it is what there is for now.
                 if running && in_progress.is_none() {
@@ -385,6 +415,28 @@ impl GitHub {
         }
         Ok(fallback)
     }
+}
+
+/// Which of a release's files holds the SHA-256 of `name`: its own
+/// (`name.sha256`), else one for all of them (`SHA256SUMS`). Another file's
+/// own is neither: what it holds is that file's.
+fn checksum_file(names: &[&str], name: &str) -> Option<usize> {
+    let lower: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    let name = name.to_ascii_lowercase();
+    let subject = |n: &str| {
+        n.strip_suffix(".sha256")
+            .or_else(|| n.strip_suffix(".sha256sum"))
+            .map(str::to_string)
+    };
+    let shared = |n: &str| {
+        (n.contains("sha256") && (n.contains("sum") || n.ends_with(".txt")) || n.ends_with("checksums.txt"))
+            && ![".asc", ".sig", ".minisig", ".sigstore", ".pem", ".json"].iter().any(|s| n.ends_with(s))
+            && !subject(n).is_some_and(|s| lower.contains(&s))
+    };
+    lower
+        .iter()
+        .position(|n| subject(n).as_ref() == Some(&name))
+        .or_else(|| lower.iter().position(|n| *n != name && shared(n)))
 }
 
 /// Whether a completed run with this conclusion is looked into for the file.
@@ -521,11 +573,8 @@ impl Forge for GitHub {
     fn offer(&self, channel: &Channel) -> anyhow::Result<Offer> {
         match channel {
             Channel::Releases { prerelease } => {
-                let releases = self.releases()?;
-                let Some(r) = releases
-                    .iter()
-                    .find(|r| Self::release_wanted(r, *prerelease) && !r.assets.is_empty())
-                else {
+                let releases = self.wanted_releases(*prerelease)?;
+                let Some(r) = releases.iter().find(|r| !r.assets.is_empty()) else {
                     bail!("no releases with files");
                 };
                 Ok(Offer {
@@ -543,12 +592,16 @@ impl Forge for GitHub {
             }
             Channel::Actions { workflow, branch } => {
                 let runs = self.runs(workflow, branch)?;
-                for run in runs.iter().take(8) {
-                    let artifacts: Vec<_> = self
-                        .artifacts(run.id)?
-                        .into_iter()
-                        .filter(|a| !a.expired)
-                        .collect();
+                // The same runs `resolve_actions` takes files from.
+                let looked = |r: &&RunJson| {
+                    r.status != "completed" || may_have_files(r.conclusion.as_deref().unwrap_or(""))
+                };
+                for run in runs.iter().filter(looked).take(8) {
+                    let mut artifacts = self.artifacts(run.id)?;
+                    let mut names = std::collections::HashSet::new();
+                    artifacts.retain(|a| !a.expired && names.insert(a.name.clone()));
+                    // As the run lists them.
+                    artifacts.reverse();
                     if artifacts.is_empty() {
                         continue;
                     }
@@ -657,6 +710,36 @@ mod tests {
         for c in ["skipped", "action_required", "stale", ""] {
             assert!(!may_have_files(c), "{c}");
         }
+    }
+
+    #[test]
+    fn runs_of_forks_are_left_out() {
+        let run = |event: &str, head: &str| -> RunJson {
+            serde_json::from_str(&format!(
+                r#"{{"id":1,"run_number":1,"head_sha":"abc","status":"completed","html_url":"","created_at":"",
+                "event":"{event}","repository":{{"id":7,"name":"x"}},"head_repository":{head}}}"#
+            ))
+            .unwrap()
+        };
+        assert!(run("push", r#"{"id":7}"#).is_own());
+        assert!(run("pull_request", r#"{"id":7}"#).is_own());
+        assert!(!run("pull_request", r#"{"id":8}"#).is_own());
+        assert!(!run("pull_request_target", r#"{"id":8}"#).is_own());
+        // A deleted fork.
+        assert!(!run("pull_request", "null").is_own());
+        assert!(run("schedule", "null").is_own());
+    }
+
+    #[test]
+    fn checksum_files() {
+        let names = ["App-arm64.AppImage", "App-arm64.AppImage.sha256sum", "App.AppImage", "SHA256SUMS.asc", "SHA256SUMS"];
+        assert_eq!(checksum_file(&names, "App-arm64.AppImage"), Some(1));
+        assert_eq!(checksum_file(&names, "App.AppImage"), Some(4));
+        // Another file's own checksum says nothing about this one.
+        assert_eq!(checksum_file(&names[..3], "App.AppImage"), None);
+        assert_eq!(checksum_file(&["a.zip", "a_1.0_checksums.txt"], "a.zip"), Some(1));
+        assert_eq!(checksum_file(&["a.zip", "sha256sum.txt"], "a.zip"), Some(1));
+        assert_eq!(checksum_file(&["a.zip"], "a.zip"), None);
     }
 
     #[test]

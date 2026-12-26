@@ -17,7 +17,7 @@ use crate::config::{cache_dir, tilde, Dirs};
 use crate::detect::{self, Contents};
 use crate::forge::{find_checksum, Forge, Remote};
 use crate::library::{App, Deployment, IconSource, Kind, Library};
-use crate::pattern::glob_match;
+use crate::pattern::{best_match, glob_match};
 
 /// What a file about to be written replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -273,8 +273,19 @@ pub struct Staged {
     pub contents: Contents,
 }
 
-fn staging_dir(remote: &Remote) -> PathBuf {
+/// Set by a dry run, which may run beside the window: what it stages and
+/// discards is then its own.
+pub static OWN_STAGING: AtomicBool = AtomicBool::new(false);
+
+/// `slot` says whose it is: two deployments can use the same file, and are
+/// prepared at the same time and discarded one by one.
+fn staging_dir(slot: &str, remote: &Remote) -> PathBuf {
     let mut h = Sha256::new();
+    if OWN_STAGING.load(std::sync::atomic::Ordering::Relaxed) {
+        h.update(std::process::id().to_le_bytes());
+    }
+    h.update(slot.as_bytes());
+    h.update([0]);
     h.update(remote.key.as_bytes());
     h.update(remote.url.as_bytes());
     let id = hex::encode(&h.finalize()[..8]);
@@ -288,14 +299,16 @@ pub fn sha256_file(path: &Path) -> anyhow::Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-/// Downloads (unless already staged), verifies and unpacks a build.
+/// Downloads (unless already staged), verifies and unpacks a build for the
+/// deployment `slot` names.
 pub fn stage(
     forge: &dyn Forge,
+    slot: &str,
     remote: &Remote,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> anyhow::Result<Staged> {
-    let dir = staging_dir(remote);
+    let dir = staging_dir(slot, remote);
     let dl = dir.join("download");
     let name = sanitize_name(&remote.file_name);
     let file = dl.join(&name);
@@ -405,10 +418,8 @@ fn choose<'a>(cands: &'a [PathBuf], inner: &str) -> Choice<'a> {
         1 => Choice::One(&cands[0]),
         _ => {
             if !inner.is_empty() {
-                if let Some(c) = cands
-                    .iter()
-                    .find(|c| glob_match(inner, &c.to_string_lossy()))
-                {
+                let names: Vec<_> = cands.iter().map(|c| (c, c.to_string_lossy())).collect();
+                if let Some((c, _)) = best_match(inner, &names, |(_, n)| n) {
                     return Choice::One(c);
                 }
             }
@@ -436,6 +447,11 @@ pub fn build(
         size: std::fs::metadata(&staged.file).map(|m| m.len()).unwrap_or(remote.size),
         verified: staged.verified,
     }];
+    if remote.checksum.is_some() && staged.verified.is_none() {
+        actions.push(Action::Note(
+            "a checksum file is published, but no SHA-256 for this file could be read from it: not verified".into(),
+        ));
+    }
     if !remote.note.is_empty() {
         if crate::forge::note_stands_out(&remote.note) {
             actions.push(Action::Warn(remote.note.clone()));
@@ -581,6 +597,7 @@ pub fn build(
                     let top = root.join(prefix);
                     let mut entries: Vec<_> = std::fs::read_dir(&top)?.filter_map(|e| e.ok()).collect();
                     entries.sort_by_key(|e| e.file_name());
+                    let main = prefix_main(root, &top.join("bin"), app, dep);
                     for e in entries {
                         let name = e.file_name().to_string_lossy().into_owned();
                         let target = match name.as_str() {
@@ -595,17 +612,11 @@ pub fn build(
                         for f in walk_files(&e.path())? {
                             let rel = f.strip_prefix(e.path()).unwrap_or(&f).to_path_buf();
                             let mut dest = target.join(&rel);
-                            if name == "bin" && rel.components().count() == 1 && !dep.install_name.trim().is_empty() {
+                            if main.as_ref() == Some(&f) {
                                 // The main executable can take another name.
-                                let is_main = match &main_exe {
-                                    None => dep.inner.is_empty() || glob_match(&dep.inner, &f.strip_prefix(root).unwrap_or(&f).to_string_lossy()),
-                                    Some(_) => false,
-                                };
-                                if is_main && detect::is_executable_file(&f) {
+                                if rel.components().count() == 1 && !dep.install_name.trim().is_empty() {
                                     dest = target.join(dep.install_name.trim());
                                 }
-                            }
-                            if name == "bin" && main_exe.is_none() && detect::is_executable_file(&f) {
                                 main_exe = Some(dest.clone());
                             }
                             if name == "share" && rel.starts_with("applications") && rel.extension().is_some_and(|x| x == "desktop") {
@@ -740,17 +751,16 @@ pub fn build(
 
     // What the previous version had and this one does not.
     if let Some(inst) = &dep.installed {
-        let keep: HashSet<&PathBuf> = new_files.iter().collect();
+        // The same file can have two paths (a folder setting changed to a
+        // link to the old folder, say): deleting the old one would take the
+        // new file with it.
+        let keep: HashSet<PathBuf> = new_files.iter().map(|f| real_place(f)).collect();
         for old in &inst.files {
-            if keep.contains(old) {
+            let real = real_place(old);
+            if keep.iter().any(|k| k.starts_with(&real)) {
                 continue;
             }
-            if let Ok(m) = std::fs::symlink_metadata(old) {
-                actions.push(Action::Delete {
-                    path: old.clone(),
-                    dir: m.is_dir(),
-                });
-            }
+            delete_action(ctx.library, &app.id, Some(&dep.id), old, &mut actions);
         }
     }
 
@@ -795,12 +805,64 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
         }
 }
 
-/// Yoink updating itself: the executable it runs from is its own to
-/// replace (the new one is renamed into place, so the running copy is
-/// untouched until it restarts).
+/// Where `path` really is: its folder's links followed, not its own.
+fn real_place(path: &Path) -> PathBuf {
+    match (path.parent().and_then(|p| p.canonicalize().ok()), path.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Deletes `path`, which the deployment (every one of the app, with `dep`
+/// None) put in place, if it is still there: unless another deployment put
+/// its own there since, which is then its to remove.
+fn delete_action(library: &Library, app: &str, dep: Option<&str>, path: &Path, actions: &mut Vec<Action>) {
+    let Ok(m) = std::fs::symlink_metadata(path) else { return };
+    if let Some((a, d)) = library.other_owner(path, app, dep) {
+        actions.push(Action::Note(format!(
+            "{} stays: {} · {} uses it too",
+            tilde(path),
+            a.name,
+            d.label()
+        )));
+        return;
+    }
+    actions.push(Action::Delete {
+        path: path.to_path_buf(),
+        dir: m.is_dir(),
+    });
+}
+
+/// The main executable of a package laid out as bin, lib, share: the one
+/// picked (`inner`), else the one named after the app or its repository,
+/// else the first.
+fn prefix_main(root: &Path, bin: &Path, app: &App, dep: &Deployment) -> Option<PathBuf> {
+    let mut files = walk_files(bin).ok()?;
+    files.retain(|f| detect::is_executable_file(f));
+    if !dep.inner.is_empty() {
+        let names: Vec<_> = files
+            .iter()
+            .map(|f| (f, f.strip_prefix(root).unwrap_or(f).to_string_lossy()))
+            .collect();
+        if let Some((f, _)) = best_match(&dep.inner, &names, |(_, n)| n) {
+            return Some(f.to_path_buf());
+        }
+    }
+    let crate::library::Source::Github { repo, .. } = &app.source;
+    let named = [app.slug(), crate::library::slug(repo)];
+    files
+        .iter()
+        .find(|f| named.contains(&crate::library::slug(&file_name(f))))
+        .or(files.first())
+        .cloned()
+}
+
 /// The name of the icon file Yoink's release carries beside its binary.
 const YOINK_ICON_FILE: &str = "yoink.svg";
 
+/// Yoink updating itself: the executable it runs from is its own to
+/// replace (the new one is renamed into place, so the running copy is
+/// untouched until it restarts).
 fn yoink_notes(dest: &Path, actions: &mut Vec<Action>) {
     let running = running_exe();
     let replaces_running = running.as_deref().is_some_and(|r| same_file(r, dest));
@@ -1020,7 +1082,7 @@ fn walk_files(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
 
 /// A plan that removes everything a deployment (or every deployment of an
 /// app, with `dep` None) put in place.
-pub fn removal(app: &App, dep: Option<&str>) -> Task {
+pub fn removal(library: &Library, app: &App, dep: Option<&str>) -> Task {
     let mut actions = Vec::new();
     for d in &app.deployments {
         if dep.is_some_and(|id| id != d.id) {
@@ -1028,11 +1090,10 @@ pub fn removal(app: &App, dep: Option<&str>) -> Task {
         }
         if let Some(inst) = &d.installed {
             for f in &inst.files {
-                if let Ok(m) = std::fs::symlink_metadata(f) {
-                    actions.push(Action::Delete {
-                        path: f.clone(),
-                        dir: m.is_dir(),
-                    });
+                // Two of the app's deployments can have the same file.
+                let listed = |a: &Action| matches!(a, Action::Delete { path, .. } if path == f);
+                if !actions.iter().any(listed) {
+                    delete_action(library, &app.id, dep, f, &mut actions);
                 }
             }
         }
@@ -1115,37 +1176,47 @@ pub fn apply(task: &Task, stop_dirs: &[PathBuf]) -> (Vec<PathBuf>, anyhow::Resul
 /// in, so `dest` is never half written. A folder replaces the old folder
 /// whole (a plugin bundle).
 fn place(src: &Path, dest: &Path, dir: bool, exec: bool) -> anyhow::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let parent = dest.parent().ok_or_else(|| anyhow!("no parent folder"))?;
     std::fs::create_dir_all(parent)?;
-    let name = file_name(dest);
-    let tmp = parent.join(format!(".{name}.yoink-new"));
+    let tmp = parent.join(format!(".{}.yoink-new", file_name(dest)));
     let _ = remove_any(&tmp);
+    let result = place_through(src, dest, &tmp, dir, exec);
+    if result.is_err() {
+        // Half a copy (a full disk, say).
+        let _ = remove_any(&tmp);
+    }
+    result
+}
+
+fn place_through(src: &Path, dest: &Path, tmp: &Path, dir: bool, exec: bool) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
     let meta = std::fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(src)?;
-        std::os::unix::fs::symlink(target, &tmp)?;
+        std::os::unix::fs::symlink(target, tmp)?;
     } else if dir || meta.is_dir() {
-        copy_dir(src, &tmp)?;
+        copy_dir(src, tmp)?;
     } else {
-        std::fs::copy(src, &tmp)?;
+        std::fs::copy(src, tmp)?;
         let mode = meta.permissions().mode() & 0o777;
         let mode = if exec { mode | 0o755 } else { mode | 0o644 };
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+        std::fs::set_permissions(tmp, std::fs::Permissions::from_mode(mode))?;
     }
+    let new_is_dir = std::fs::symlink_metadata(tmp)?.is_dir();
     match std::fs::symlink_metadata(dest) {
-        Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {
-            // rename cannot replace a folder: move the old one aside first.
-            let old = parent.join(format!(".{name}.yoink-old"));
+        Ok(m) if m.is_dir() || new_is_dir => {
+            // rename cannot replace a folder, nor a file with one: move the
+            // old one aside first.
+            let old = dest.with_file_name(format!(".{}.yoink-old", file_name(dest)));
             let _ = remove_any(&old);
             std::fs::rename(dest, &old)?;
-            if let Err(e) = std::fs::rename(&tmp, dest) {
+            if let Err(e) = std::fs::rename(tmp, dest) {
                 let _ = std::fs::rename(&old, dest);
                 return Err(e.into());
             }
             remove_any(&old)?;
         }
-        _ => std::fs::rename(&tmp, dest)?,
+        _ => std::fs::rename(tmp, dest)?,
     }
     Ok(())
 }

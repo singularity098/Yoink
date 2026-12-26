@@ -19,6 +19,11 @@ pub enum Source {
 }
 
 impl Source {
+    /// Whether it is the same repository: GitHub ignores case in names.
+    pub fn same(&self, other: &Source) -> bool {
+        self.label().eq_ignore_ascii_case(&other.label())
+    }
+
     pub fn label(&self) -> String {
         match self {
             Source::Github { owner, repo } => format!("{owner}/{repo}"),
@@ -34,28 +39,37 @@ impl Source {
     /// `owner/repo`, `github.com/owner/repo` or a GitHub URL (with or
     /// without `.git` and anything after the repository).
     pub fn parse(text: &str) -> Option<Source> {
-        let mut s = text.trim().trim_end_matches('/');
-        for prefix in ["https://", "http://", "git@"] {
-            s = s.strip_prefix(prefix).unwrap_or(s);
+        // What follows the path of a page's address (`?tab=readme`, `#usage`).
+        let mut s = text.split(['?', '#']).next()?.trim();
+        for prefix in ["https://", "http://", "ssh://", "git@"] {
+            s = strip_prefix_ci(s, prefix);
         }
         for prefix in ["www.github.com/", "github.com/", "github.com:"] {
-            s = s.strip_prefix(prefix).unwrap_or(s);
+            s = strip_prefix_ci(s, prefix);
         }
         let mut parts = s.split('/');
         let owner = parts.next()?.trim();
-        let repo = parts.next()?.trim().trim_end_matches(".git");
-        let ok = |p: &str| {
-            !p.is_empty()
-                && p.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        let repo = parts.next()?.trim();
+        let repo = repo.strip_suffix(".git").unwrap_or(repo);
+        let ok = |p: &str, more: &[char]| {
+            !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(&c))
         };
-        if !ok(owner) || !ok(repo) {
+        // No dots in an owner's name: another site's address has one there.
+        if !ok(owner, &['-', '_']) || !ok(repo, &['-', '_', '.']) || matches!(repo, "." | "..") {
             return None;
         }
         Some(Source::Github {
             owner: owner.to_string(),
             repo: repo.to_string(),
         })
+    }
+}
+
+/// `s` without `prefix`, whatever its case (as in an address).
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> &'a str {
+    match s.get(..prefix.len()) {
+        Some(p) if p.eq_ignore_ascii_case(prefix) => &s[prefix.len()..],
+        _ => s,
     }
 }
 
@@ -350,6 +364,16 @@ impl Library {
         id
     }
 
+    /// Another deployment that installed `path` too: not the one given
+    /// (with `dep` None, none of that app's).
+    pub fn other_owner(&self, path: &std::path::Path, app: &str, dep: Option<&str>) -> Option<(&App, &Deployment)> {
+        self.apps
+            .iter()
+            .flat_map(|a| a.deployments.iter().map(move |d| (a, d)))
+            .filter(|(a, d)| a.id != app || dep.is_some_and(|id| id != d.id))
+            .find(|(_, d)| d.installed.as_ref().is_some_and(|i| i.files.iter().any(|f| f == path)))
+    }
+
     /// The app and deployment that installed `path`, if any.
     pub fn owner_of(&self, path: &std::path::Path) -> Option<(&App, &Deployment)> {
         self.apps.iter().find_map(|a| {
@@ -381,6 +405,13 @@ mod tests {
             want
         );
         assert_eq!(Source::parse("git@github.com:singularity098/Chippy.git"), want);
+        assert_eq!(Source::parse("https://github.com/singularity098/Chippy?tab=readme-ov-file"), want);
+        assert_eq!(Source::parse("https://github.com/singularity098/Chippy/#usage"), want);
+        assert_eq!(Source::parse("HTTPS://GitHub.com/singularity098/Chippy/"), want);
+        assert_eq!(Source::parse("ssh://git@github.com/singularity098/Chippy.git"), want);
+        assert_eq!(Source::parse("https://gitlab.com/foo/bar"), None);
+        assert_eq!(Source::parse("a/.."), None);
+        assert!(Source::parse("A/B").unwrap().same(&Source::parse("a/b").unwrap()));
         assert_eq!(Source::parse("nope"), None);
         assert_eq!(Source::parse("a b/c"), None);
     }

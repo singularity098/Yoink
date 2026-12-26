@@ -103,6 +103,11 @@ impl std::fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+/// The HTTP status behind an error, if that is what it was.
+pub fn status_of(e: &anyhow::Error) -> Option<u16> {
+    e.chain().find_map(|c| c.downcast_ref::<HttpError>()).map(|h| h.status)
+}
+
 fn status_error(code: u16, resp: ureq::Response) -> anyhow::Error {
     let remaining = resp.header("x-ratelimit-remaining").map(str::to_string);
     let reset = resp

@@ -48,17 +48,38 @@ pub fn prepare(
     step: &mut dyn FnMut(Step),
 ) -> anyhow::Result<Prep> {
     step(Step::Checking);
-    let remote = match remote {
+    let up_to_date = |r: &Remote| !force && dep.installed.as_ref().is_some_and(|i| i.key == r.key);
+    let slot = format!("{}/{}", app.id, dep.id);
+    let fetch = |r: &Remote, step: &mut dyn FnMut(Step)| {
+        plan::stage(forge, &slot, r, cancel, &mut |done, total| {
+            step(Step::Downloading(done, total.unwrap_or(r.size).max(1)))
+        })
+    };
+    let known = remote.is_some();
+    let mut remote = match remote {
         Some(r) => r,
         None => forge.resolve(&dep.channel, &dep.pattern)?,
     };
-    if !force && dep.installed.as_ref().is_some_and(|i| i.key == remote.key) {
+    if up_to_date(&remote) {
         return Ok(Prep::UpToDate);
     }
-    let size = remote.size;
-    let staged = plan::stage(forge, &remote, cancel, &mut |done, total| {
-        step(Step::Downloading(done, total.unwrap_or(size).max(1)))
-    })?;
+    let staged = match fetch(&remote, step) {
+        // Found by an earlier check, and gone since: a rolling release
+        // replaced its files, or an artifact expired. There is a newer one.
+        Err(e) if known && matches!(crate::http::status_of(&e), Some(404 | 410)) => {
+            step(Step::Checking);
+            let again = forge.resolve(&dep.channel, &dep.pattern)?;
+            if again.key == remote.key {
+                return Err(e);
+            }
+            if up_to_date(&again) {
+                return Ok(Prep::UpToDate);
+            }
+            remote = again;
+            fetch(&remote, step)?
+        }
+        r => r?,
+    };
     step(Step::LookingInside);
     plan::build(ctx, app, dep, &remote, &staged)
 }
@@ -352,6 +373,11 @@ pub fn window_open() -> Option<u32> {
     pid_in(&window_mark()).filter(|p| is_yoink_process(*p))
 }
 
+/// The command changing the library at the moment, if any.
+pub fn command_running() -> Option<u32> {
+    pid_in(&cli_lock()).filter(|p| is_yoink_process(*p))
+}
+
 /// Says the window is open, until dropped.
 pub struct WindowMark;
 
@@ -390,7 +416,12 @@ impl CliLock {
                 Ok(mut f) => {
                     use std::io::Write;
                     let _ = write!(f, "{}", std::process::id());
-                    return Ok(CliLock(path));
+                    let lock = CliLock(path);
+                    // One opened just now may not have seen the lock.
+                    if let Some(pid) = window_open() {
+                        anyhow::bail!("Yoink's window is open (process {pid}): close it first");
+                    }
+                    return Ok(lock);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     if let Some(pid) = pid_in(&path).filter(|p| is_yoink_process(*p)) {
@@ -438,6 +469,92 @@ mod tests {
         let p = pattern_for(&o, &Channel::Releases { prerelease: false }, &o.files[first].name);
         let second = auto_pick(&o, &[p]);
         assert_ne!(Some(first), second);
+    }
+
+    /// Offers build 2 (or, once told so, build 1 again) and no longer has
+    /// build 1's file.
+    struct Rolling {
+        newest: u32,
+    }
+
+    fn build(n: u32) -> Remote {
+        Remote {
+            key: format!("k{n}"),
+            version: format!("v{n}"),
+            file_name: "tool".into(),
+            size: 4,
+            url: format!("u{n}"),
+            accept: String::new(),
+            needs_token: false,
+            checksum: None,
+            note: String::new(),
+            web: String::new(),
+            published: String::new(),
+        }
+    }
+
+    impl Forge for Rolling {
+        fn info(&self) -> anyhow::Result<forge::RepoInfo> {
+            unreachable!()
+        }
+        fn offer(&self, _: &Channel) -> anyhow::Result<Offer> {
+            unreachable!()
+        }
+        fn resolve(&self, _: &Channel, _: &str) -> anyhow::Result<Remote> {
+            Ok(build(self.newest))
+        }
+        fn download(
+            &self,
+            url: &str,
+            _: &str,
+            dest: &Path,
+            _: &AtomicBool,
+            _: &mut dyn FnMut(u64, Option<u64>),
+        ) -> anyhow::Result<()> {
+            if url == "u1" {
+                return Err(crate::http::HttpError { status: 404, message: "gone".into() }.into());
+            }
+            Ok(std::fs::write(dest, b"#!/bin/sh\n")?)
+        }
+        fn fetch_small(&self, _: &str, _: &str) -> anyhow::Result<Vec<u8>> {
+            unreachable!()
+        }
+        fn icon(&self) -> anyhow::Result<Option<forge::Icon>> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn a_build_gone_since_the_check_is_looked_up_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Where it stages.
+        std::env::set_var("YOINK_HOME", tmp.path());
+        let dirs = Dirs {
+            bin: tmp.path().join("bin").display().to_string(),
+            ..Dirs::default()
+        };
+        let library = Library::default();
+        let ctx = PlanContext { dirs: &dirs, library: &library };
+        let dep = Deployment::new("1".into(), Channel::Releases { prerelease: false }, Kind::Binary, "tool".into());
+        let app = App {
+            id: "o-tool".into(),
+            name: "Tool".into(),
+            source: crate::library::Source::parse("o/tool").unwrap(),
+            icon: None,
+            icon_source: IconSource::None,
+            icon_auto: false,
+            description: String::new(),
+            deployments: vec![dep.clone()],
+        };
+        let go = |newest| {
+            let cancel = AtomicBool::new(false);
+            prepare(&Rolling { newest }, &ctx, &app, &dep, Some(build(1)), false, &cancel, &mut |_| {})
+        };
+        let Prep::Ready(t) = go(2).unwrap() else { panic!("not ready") };
+        assert_eq!(t.to, "v2");
+        assert_eq!(t.remote.unwrap().key, "k2");
+        // Nothing newer: the error stands, rather than asking forever.
+        assert!(go(1).is_err());
     }
 
     #[test]

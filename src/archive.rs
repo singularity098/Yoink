@@ -205,7 +205,14 @@ pub fn extract(path: &Path, t: FileType, dest: &Path) -> anyhow::Result<()> {
                     continue;
                 }
                 // unpack_in refuses paths leading outside `dest`.
-                entry.unpack_in(dest)?;
+                let unpacked = entry.unpack_in(dest)?;
+                if kind.is_dir() && unpacked {
+                    // A folder the archive has as read-only still takes the
+                    // files that follow, and is deleted when done with.
+                    if let Some(rel) = entry.path().ok().and_then(|p| safe_relative(&p)) {
+                        keep_writable(&dest.join(rel));
+                    }
+                }
             }
             Ok(())
         }
@@ -213,7 +220,28 @@ pub fn extract(path: &Path, t: FileType, dest: &Path) -> anyhow::Result<()> {
     }
 }
 
+/// Gives the owner of a folder full access to it.
+fn keep_writable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(m) = std::fs::symlink_metadata(dir) else { return };
+    let mode = m.permissions().mode() & 0o7777;
+    if m.is_dir() && mode & 0o700 != 0o700 {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode | 0o700));
+    }
+}
+
+/// Whether a file written at `out` would land inside `root` (canonical),
+/// whatever links the archive has put on the way there.
+fn lands_inside(root: &Path, out: &Path) -> bool {
+    out.ancestors()
+        .skip(1)
+        .find(|d| d.symlink_metadata().is_ok())
+        .and_then(|d| d.canonicalize().ok())
+        .is_some_and(|d| d.starts_with(root))
+}
+
 fn extract_zip(path: &Path, dest: &Path) -> anyhow::Result<()> {
+    let root = dest.canonicalize()?;
     let mut z = zip::ZipArchive::new(BufReader::new(File::open(path)?))
         .with_context(|| format!("reading {}", path.display()))?;
     for i in 0..z.len() {
@@ -225,6 +253,15 @@ fn extract_zip(path: &Path, dest: &Path) -> anyhow::Result<()> {
         let out = dest.join(&rel);
         let mode = f.unix_mode();
         let is_link = mode.is_some_and(|m| m & 0o170000 == 0o120000);
+        let inside = if f.is_dir() {
+            lands_inside(&root, &out.join("x"))
+        } else {
+            lands_inside(&root, &out)
+        };
+        if !inside {
+            log::warn!("skipping {} (outside the archive, through a link)", f.name());
+            continue;
+        }
         if f.is_dir() {
             std::fs::create_dir_all(&out)?;
             continue;
@@ -244,6 +281,10 @@ fn extract_zip(path: &Path, dest: &Path) -> anyhow::Result<()> {
             let _ = std::fs::remove_file(&out);
             std::os::unix::fs::symlink(&target, &out)?;
             continue;
+        }
+        // Not written through a link of the same name.
+        if out.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            std::fs::remove_file(&out)?;
         }
         let mut w = File::create(&out)?;
         std::io::copy(&mut f, &mut w)?;
@@ -278,6 +319,9 @@ fn extract_7z(path: &Path, dest: &Path) -> anyhow::Result<()> {
     let root = dest.to_path_buf();
     sevenz_rust2::decompress_file_with_extract_fn(path, dest, |entry, reader, _| {
         let Some(rel) = safe_relative(Path::new(entry.name())) else {
+            log::warn!("skipping {} (outside the archive)", entry.name());
+            // The files after it are in the same stream.
+            std::io::copy(reader, &mut std::io::sink())?;
             return Ok(true);
         };
         let out = root.join(rel);
@@ -445,6 +489,61 @@ mod tests {
         extract(&z, FileType::Zip, &out).unwrap();
         assert!(!dir.path().join("evil.txt").exists());
         assert!(out.join("ok.txt").exists());
+    }
+
+    #[test]
+    fn links_do_not_lead_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let z = dir.path().join("evil.zip");
+        let mut w = zip::ZipWriter::new(File::create(&z).unwrap());
+        let opts = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        // Each link stays inside by its own path; together they climb out.
+        w.start_file("x/keep", opts).unwrap();
+        w.add_symlink("x/a", "..", opts).unwrap();
+        w.add_symlink("l", "x/a/../..", opts).unwrap();
+        w.start_file("l/evil.txt", opts).unwrap();
+        w.write_all(b"x").unwrap();
+        w.add_directory("l/evil-dir", opts).unwrap();
+        // A file written over a link replaces it.
+        w.start_file("target.txt", opts).unwrap();
+        w.write_all(b"old").unwrap();
+        w.add_symlink("again", "target.txt", opts).unwrap();
+        w.start_file("again/../again2", opts).unwrap();
+        w.start_file("ok/lib.so", opts).unwrap();
+        w.add_symlink("ok/lib.so.1", "lib.so", opts).unwrap();
+        w.finish().unwrap();
+        let out = dir.path().join("in/out");
+        extract(&z, FileType::Zip, &out).unwrap();
+        for p in ["evil.txt", "evil-dir", "in/evil.txt", "in/evil-dir"] {
+            assert!(!dir.path().join(p).exists(), "{p}");
+        }
+        assert!(out.join("ok/lib.so.1").is_file());
+        assert_eq!(std::fs::read(out.join("target.txt")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn read_only_folders_unpack() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tar = dir.path().join("a.tar");
+        let mut t = tar::Builder::new(File::create(&tar).unwrap());
+        let mut h = tar::Header::new_ustar();
+        h.set_entry_type(tar::EntryType::Directory);
+        h.set_size(0);
+        h.set_mode(0o555);
+        h.set_cksum();
+        t.append_data(&mut h, "ro/", std::io::empty()).unwrap();
+        let mut h = tar::Header::new_ustar();
+        h.set_size(1);
+        h.set_mode(0o444);
+        h.set_cksum();
+        t.append_data(&mut h, "ro/file", &b"x"[..]).unwrap();
+        t.finish().unwrap();
+        let out = dir.path().join("out");
+        extract(&tar, FileType::Tar, &out).unwrap();
+        let mode = std::fs::metadata(out.join("ro")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        assert!(out.join("ro/file").is_file());
     }
 
     #[test]

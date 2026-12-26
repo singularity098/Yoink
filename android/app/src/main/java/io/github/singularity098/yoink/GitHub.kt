@@ -118,17 +118,31 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
     private fun releases(): List<JSONObject> =
         Http.getText(api("/releases?per_page=$LOOK_BACK"), token).let { JSONArray(it).objects() }
 
+    /** The releases a channel takes, newest first (none: an empty list). */
+    private fun wantedReleases(prerelease: Boolean): List<JSONObject> {
+        val wanted = releases().filter { releaseWanted(it, prerelease) }
+        if (wanted.isNotEmpty() || prerelease) return wanted
+        // The stable one can be further back than was looked, behind many
+        // pre-releases: GitHub finds it itself (404: there is none).
+        return try {
+            listOf(Http.getJson(api("/releases/latest"), token))
+        } catch (e: HttpError) {
+            if (e.status == 404) emptyList() else throw e
+        }
+    }
+
     private fun runs(workflow: String, branch: String): List<JSONObject> {
         val b = branch.ifEmpty { repoJson().getString("default_branch") }
         val base = if (workflow.isEmpty()) api("/actions/runs")
         else api("/actions/workflows/${enc(workflow)}/runs")
-        return Http.getJson("$base?branch=${enc(b)}&per_page=$LOOK_BACK", token)
-            .optJSONArray("workflow_runs").objects()
+        return Http.getJson("$base?branch=${enc(b)}&per_page=$RUNS_ASKED", token)
+            .optJSONArray("workflow_runs").objects().filter(::isOwnRun).take(LOOK_BACK)
     }
 
     private fun artifacts(run: Long): List<JSONObject> =
         Http.getJson(api("/actions/runs/$run/artifacts?per_page=100"), token)
-            .optJSONArray("artifacts").objects()
+            // Newest first: a run that was run again can have a name twice.
+            .optJSONArray("artifacts").objects().sortedByDescending { it.getLong("id") }
 
     private fun releaseWanted(r: JSONObject, prerelease: Boolean) =
         !r.optBoolean("draft") && (prerelease || !r.optBoolean("prerelease"))
@@ -139,13 +153,8 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
 
     private fun checksumFor(r: JSONObject, asset: JSONObject): String? {
         val assets = r.optJSONArray("assets").objects()
-        val lower = asset.getString("name").lowercase()
-        val own = setOf("$lower.sha256", "$lower.sha256sum")
-        fun shared(n: String) = n.contains("sha256") && (n.contains("sum") || n.endsWith(".txt")) ||
-            n == "checksums.txt" || n.endsWith("checksums.txt")
-        val found = assets.firstOrNull { it.getString("name").lowercase() in own }
-            ?: assets.firstOrNull { it.getLong("id") != asset.getLong("id") && shared(it.getString("name").lowercase()) }
-        return found?.let { assetUrl(it) }
+        val file = checksumFile(assets.map { it.getString("name") }, asset.getString("name"))
+        return assets.firstOrNull { it.getString("name") == file }?.let { assetUrl(it) }
     }
 
     fun info(): RepoInfo {
@@ -168,8 +177,8 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
 
     fun offer(channel: Channel): Offer = when (channel) {
         is Channel.Releases -> {
-            val r = releases().firstOrNull {
-                releaseWanted(it, channel.prerelease) && it.optJSONArray("assets").objects().isNotEmpty()
+            val r = wantedReleases(channel.prerelease).firstOrNull {
+                it.optJSONArray("assets").objects().isNotEmpty()
             } ?: throw IOException("no releases with files")
             Offer(
                 files = r.optJSONArray("assets").objects().map { Candidate(it.getString("name"), it.optLong("size")) },
@@ -180,13 +189,16 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
         }
         is Channel.Actions -> {
             var found: Offer? = null
-            for (run in runs(channel.workflow, channel.branch).take(8)) {
+            // The same runs [resolveActions] takes files from.
+            for (run in runs(channel.workflow, channel.branch).filter { isRunning(it) || mayHaveFiles(conclusion(it)) }.take(8)) {
                 val arts = artifacts(run.getLong("id")).filter { !it.optBoolean("expired") }
+                    .distinctBy { it.getString("name") }
+                    .reversed() // as the run lists them
                 if (arts.isEmpty()) continue
                 found = Offer(
                     files = arts.map { Candidate(it.getString("name"), it.optLong("size_in_bytes")) },
                     version = "run #${run.optLong("run_number")} (${run.optString("head_sha").take(7)})",
-                    note = if (run.optString("status") != "completed")
+                    note = if (isRunning(run))
                         "this run is still in progress: more files may come" else "",
                     tag = null,
                 )
@@ -202,10 +214,10 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
     }
 
     private fun resolveRelease(prerelease: Boolean, pattern: String): Remote {
-        val wanted = releases().filter { releaseWanted(it, prerelease) }
+        val wanted = wantedReleases(prerelease)
         if (wanted.isEmpty()) throw IOException("no ${if (prerelease) "" else "stable "}releases published")
         wanted.forEachIndexed { i, r ->
-            val asset = r.optJSONArray("assets").objects().firstOrNull { Pattern.matches(pattern, it.getString("name")) }
+            val asset = Pattern.best(pattern, r.optJSONArray("assets").objects()) { it.getString("name") }
                 ?: return@forEachIndexed
             val tag = r.getString("tag_name")
             return Remote(
@@ -229,11 +241,10 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
         if (runs.isEmpty()) throw IOException("no Actions runs found${where(workflow, branch)}")
         var inProgress: JSONObject? = null
         for (run in runs) {
-            val running = run.optString("status") != "completed"
-            val conclusion = if (run.isNull("conclusion")) "" else run.optString("conclusion")
+            val running = isRunning(run)
+            val conclusion = conclusion(run)
             if (!running && !mayHaveFiles(conclusion)) continue
-            val a = artifacts(run.getLong("id"))
-                .firstOrNull { !it.optBoolean("expired") && Pattern.matches(pattern, it.getString("name")) }
+            val a = Pattern.best(pattern, artifacts(run.getLong("id")).filter { !it.optBoolean("expired") }) { it.getString("name") }
             if (a == null) {
                 // Still building (this file not uploaded yet): the one before is what there is.
                 if (running && inProgress == null) inProgress = run
@@ -316,6 +327,43 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
         private const val API = "https://api.github.com"
         /** How far back to look for a release or run with the file wanted. */
         private const val LOOK_BACK = 15
+        /** How many runs are asked for: more than are looked into, as those of pull requests from forks are left out. */
+        private const val RUNS_ASKED = 40
+
+        /**
+         * Whether a run built the repository's own code. GitHub lists the runs of
+         * a fork's pull request under the fork's branch name, so one from a fork's
+         * `main` is among those of `main`: its files are whatever the fork's owner
+         * made them, never to be installed.
+         */
+        fun isOwnRun(run: JSONObject): Boolean {
+            val repo = run.optJSONObject("repository")
+            val head = run.optJSONObject("head_repository") // null once the fork is deleted
+            return if (repo != null && head != null) repo.optLong("id") == head.optLong("id")
+            else !run.optString("event").startsWith("pull_request")
+        }
+
+        private fun isRunning(run: JSONObject) = run.optString("status") != "completed"
+
+        private fun conclusion(run: JSONObject) = if (run.isNull("conclusion")) "" else run.optString("conclusion")
+
+        /**
+         * Which of a release's files holds the SHA-256 of [name]: its own
+         * (`name.sha256`), else one for all of them (`SHA256SUMS`). Another
+         * file's own is neither: what it holds is that file's.
+         */
+        fun checksumFile(names: List<String>, name: String): String? {
+            val lower = names.map { it.lowercase() }
+            val file = name.lowercase()
+            fun subject(n: String) = listOf(".sha256", ".sha256sum").firstOrNull { n.endsWith(it) }?.let { n.removeSuffix(it) }
+            fun shared(n: String) =
+                (n.contains("sha256") && (n.contains("sum") || n.endsWith(".txt")) || n.endsWith("checksums.txt")) &&
+                    listOf(".asc", ".sig", ".minisig", ".sigstore", ".pem", ".json").none { n.endsWith(it) } &&
+                    subject(n) !in lower
+            val i = lower.indexOfFirst { subject(it) == file }.takeIf { it >= 0 }
+                ?: lower.indexOfFirst { it != file && shared(it) }
+            return names.getOrNull(i)
+        }
 
         /**
          * Whether a completed run with this conclusion is looked into for the file (src/forge/github.rs
@@ -374,20 +422,24 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
          * without `.git` and anything after the repository).
          */
         fun parseSource(text: String): Pair<String, String>? {
-            var s = text.trim().trimEnd('/')
-            for (p in listOf("https://", "http://", "git@")) s = s.removePrefix(p)
-            for (p in listOf("www.github.com/", "github.com/", "github.com:")) s = s.removePrefix(p)
+            // Without what follows the path of a page's address (`?tab=readme`, `#usage`).
+            var s = text.substringBefore('?').substringBefore('#').trim()
+            for (p in listOf("https://", "http://", "ssh://", "git@", "www.github.com/", "github.com/", "github.com:")) {
+                if (s.startsWith(p, ignoreCase = true)) s = s.drop(p.length)
+            }
             val parts = s.split('/')
             if (parts.size < 2) return null
             val owner = parts[0].trim()
             val repo = parts[1].trim().removeSuffix(".git")
-            fun ok(p: String) = p.isNotEmpty() && p.all { it.isLetterOrDigit() && it.code < 128 || it in "-_." }
-            return if (ok(owner) && ok(repo)) owner to repo else null
+            fun ok(p: String, more: String) = p.isNotEmpty() && p.all { it.isLetterOrDigit() && it.code < 128 || it in more }
+            // No dots in an owner's name: another site's address has one there.
+            return if (ok(owner, "-_") && ok(repo, "-_.") && repo != "." && repo != "..") owner to repo else null
         }
 
         /**
          * The SHA-256 for [fileName] in a checksum file: `hash  name` lines
-         * (sha256sum's format, `*name` too), or a lone hash.
+         * (sha256sum's format, `*name` too), `SHA256 (name) = hash` ones (BSD's,
+         * or `sha256sum --tag`), or a lone hash.
          */
         fun findChecksum(text: String, fileName: String): String? {
             fun isHash(s: String) = s.length == 64 && s.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
@@ -397,6 +449,12 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
                 val line = raw.trim()
                 if (line.isEmpty()) continue
                 lines++
+                if (line.startsWith("SHA256 (") && ") = " in line) {
+                    val name = line.removePrefix("SHA256 (").substringBeforeLast(") = ")
+                    val hash = line.substringAfterLast(") = ")
+                    if (isHash(hash) && name.substringAfterLast('/') == fileName) return hash.lowercase()
+                    continue
+                }
                 val parts = line.split(Regex("\\s+"))
                 val first = parts[0]
                 if (!isHash(first)) continue

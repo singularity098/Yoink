@@ -77,6 +77,10 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                 Spacer(Modifier.height(12.dp))
                 Text(info.name, style = MaterialTheme.typography.bodyLarge)
                 if (info.description.isNotEmpty()) Dim(info.description)
+                val there = if (e.editingId != null) null else model.apps.find {
+                    it.owner.equals(e.owner, ignoreCase = true) && it.repo.equals(e.repo, ignoreCase = true)
+                }
+                if (there != null) Dim("It is already in the list as ${there.name}: carry on to add it twice.")
 
                 SectionTitle("Builds from")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -167,7 +171,7 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                             e.pattern.isBlank() -> "Pick a file above."
                             matching.isEmpty() -> "Matches nothing in ${offer.version}."
                             matching.size == 1 -> "Matches ${matching[0].name}; the next version's file should match too."
-                            else -> "Matches ${matching.size} files; the first is used: ${matching[0].name}"
+                            else -> "Matches ${matching.size} files; the one with the shortest name is used: ${e.used?.name}"
                         },
                         color = if (matching.isEmpty() && e.pattern.isNotBlank()) Palette.warn else null,
                     )

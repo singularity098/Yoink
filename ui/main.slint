@@ -254,6 +254,8 @@ export component MainWindow inherits Window {
                 if root.right-pos > 0 { root.close-options(); return accept; }
                 return accept;
             }
+            // Not behind a dialog.
+            if root.any-dialog { return reject; }
             if e.text == Key.F5 { Apps.check-all(); return accept; }
             if e.text == "," { root.open-options(); return accept; }
             if e.modifiers.control && (e.text == "n" || e.text == "N") { Apps.add(); return accept; }

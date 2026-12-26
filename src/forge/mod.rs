@@ -118,7 +118,8 @@ pub fn image_ext(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// The SHA-256 for `file_name` in a checksum file: `hash  name` lines
-/// (sha256sum's format, `*name` too), or a lone hash.
+/// (sha256sum's format, `*name` too), `SHA256 (name) = hash` ones (BSD's, or
+/// `sha256sum --tag`), or a lone hash.
 pub fn find_checksum(text: &str, file_name: &str) -> Option<String> {
     let is_hash = |s: &str| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit());
     let mut lone = None;
@@ -129,6 +130,12 @@ pub fn find_checksum(text: &str, file_name: &str) -> Option<String> {
             continue;
         }
         lines += 1;
+        if let Some((name, hash)) = line.strip_prefix("SHA256 (").and_then(|r| r.rsplit_once(") = ")) {
+            if is_hash(hash) && name.rsplit('/').next() == Some(file_name) {
+                return Some(hash.to_ascii_lowercase());
+            }
+            continue;
+        }
         let mut parts = line.split_whitespace();
         let first = parts.next().unwrap_or("");
         let rest: Vec<&str> = parts.collect();
@@ -176,7 +183,10 @@ mod tests {
         assert_eq!(find_checksum(&text, "other.zip"), Some(g));
         assert_eq!(find_checksum(&text, "none"), None);
         assert_eq!(find_checksum(&format!("{h}\n"), "x"), Some(h.clone()));
-        assert_eq!(find_checksum(&format!("{h}  dist/app.tar.gz"), "app.tar.gz"), Some(h));
+        assert_eq!(find_checksum(&format!("{h}  dist/app.tar.gz"), "app.tar.gz"), Some(h.clone()));
+        let bsd = format!("SHA256 (app.tar.gz) = {h}\n");
+        assert_eq!(find_checksum(&bsd, "app.tar.gz"), Some(h));
+        assert_eq!(find_checksum(&bsd, "other.zip"), None);
     }
 
     #[test]

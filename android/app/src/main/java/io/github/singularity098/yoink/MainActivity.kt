@@ -133,8 +133,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Installs, uninstalls and the install permission may have changed meanwhile.
-        model.refreshPresent()
+        model.resumed()
         model.refreshApkFolder()
     }
 }

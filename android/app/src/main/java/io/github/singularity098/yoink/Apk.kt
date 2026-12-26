@@ -87,7 +87,7 @@ object Apk {
                 )
             }
             val byPattern = innerPattern.takeIf { it.isNotEmpty() }?.let { p ->
-                apks.firstOrNull { Pattern.matches(p, it.substringAfterLast('/')) }
+                Pattern.best(p, apks) { it.substringAfterLast('/') }
             }
             val chosen = byPattern ?: best(apks.map { it }, abis)
                 ?: throw IOException("${file.name} has no APK for this phone (${apks.joinToString { it.substringAfterLast('/') }})")

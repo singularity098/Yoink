@@ -143,8 +143,12 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         private set
     /** Apps whose uninstall Android is asking about: removed once the package is gone. */
     private val uninstalling = mutableSetOf<String>()
-    private val cancelled = mutableSetOf<String>()
+    private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val installLock = Mutex()
+    /** Held while an APK is saved to the folder, as its name depends on the others'. */
+    private val saveLock = Mutex()
+    /** The latest check of each app being checked: only that one's end shows. */
+    private val checks = mutableMapOf<String, Any>()
 
     init {
         refreshPresent()
@@ -229,12 +233,37 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         }
         for (id in uninstalling.toList()) {
             val a = app(id)
+            if (a != null && present[a.packageName] != null) continue
             uninstalling.remove(id)
-            if (a != null && present[a.packageName] == null) {
+            if (a != null) {
                 removeEntry(id)
                 message = "${a.name} uninstalled"
             }
         }
+    }
+
+    /** Yoink is back in front: installs, uninstalls and the install permission may have changed. */
+    fun resumed() {
+        refreshPresent()
+        if (uninstalling.isEmpty()) return
+        // Android's question was answered, but it can take a moment to
+        // uninstall. Still there after that: the user said no.
+        val asked = uninstalling.toSet()
+        viewModelScope.launch {
+            repeat(10) {
+                delay(1_000)
+                if (uninstalling.none { it in asked }) return@launch
+                refreshPresent()
+            }
+            uninstalling -= asked
+        }
+    }
+
+    /** Whether [id] is waiting for, or being, downloaded or installed; says so. */
+    private fun working(id: String): Boolean {
+        if (busy[id]?.checking != false) return false
+        message = "${app(id)?.name}: wait for its install to finish, or cancel it"
+        return true
     }
 
     // ------------------------------------------------------------ checking
@@ -266,24 +295,39 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun check(id: String): Remote? {
         val a = app(id) ?: return null
+        // Being downloaded or installed: that is what its card shows.
+        if (busy[id]?.checking == false) return a.latest
+        val mine = Any()
+        checks[id] = mine
         busy[id] = Busy("Checking…", checking = true)
         return try {
             val gh = github(a)
             val remote = withContext(Dispatchers.IO) { gh.resolve(a.channel, a.pattern) }
+            // Edited (and so checked again) or removed meanwhile: an answer to an older question.
+            if (app(id)?.asksTheSameAs(a) != true) return null
             update(id) { it.copy(latest = remote, error = "") }
             // Following the repository's icon: fetched again at most once a day.
             if (a.icon != AppEntry.ICON_CUSTOM && System.currentTimeMillis() - a.iconAt > ICON_REFRESH) fetchIcon(id, gh)
             remote
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            update(id) { it.copy(error = e.message ?: e.toString()) }
+            if (app(id)?.asksTheSameAs(a) == true) update(id) { it.copy(error = e.message ?: e.toString()) }
             null
         } finally {
-            busy.remove(id)
-            // Checked afresh: a watch starts over.
-            watched.remove(id)
-            watch(id)
+            if (checks[id] === mine) {
+                checks.remove(id)
+                if (busy[id]?.checking == true) busy.remove(id)
+                // Checked afresh: a watch starts over.
+                watched.remove(id)
+                watch(id)
+            }
         }
     }
+
+    /** Whether a check of [other] answers for this one too: the same file of the same channel and repository. */
+    private fun AppEntry.asksTheSameAs(other: AppEntry) =
+        source == other.source && channel == other.channel && pattern == other.pattern
 
     private fun awaitsBuild(a: AppEntry) = awaitsBuild(a.latest?.note.orEmpty()) || awaitsBuild(a.error)
 
@@ -332,9 +376,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         }
         // Checked in full, edited or removed meanwhile: that has the say.
         val now = app(id) ?: return
-        if (watched[id] != watch || busy[id] != null || now.source != a.source ||
-            now.channel != a.channel || now.pattern != a.pattern
-        ) return
+        if (watched[id] != watch || busy[id] != null || !now.asksTheSameAs(a)) return
         val remote = result.getOrNull()
         if (remote != null) {
             val error = if (awaitsBuild(now.error)) "" else now.error
@@ -359,6 +401,8 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     /** Fetches the repository's icon (else the owner's avatar) for app [id]; false if there is none. */
     private suspend fun fetchIcon(id: String, gh: GitHub): Boolean {
         val icon = withContext(Dispatchers.IO) { runCatching { gh.icon() }.getOrNull() }
+        // Removed meanwhile, or given an image of the user's own.
+        if (app(id)?.icon.let { it == null || it == AppEntry.ICON_CUSTOM }) return false
         if (icon != null) withContext(Dispatchers.IO) {
             library.iconFile(id).apply { parentFile?.mkdirs(); writeBytes(icon.first) }
         }
@@ -370,7 +414,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
 
     /** Works out what updating [ids] would download and install, for [plan]. */
     fun prepare(ids: List<String>, reinstall: Boolean = false) {
-        if (planning) return
+        if (planning || ids.any(::working)) return
         planning = true
         viewModelScope.launch {
             val items = mutableListOf<PlanItem>()
@@ -408,16 +452,18 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
      * while the user is in another app.
      */
     fun apply() {
-        val items = plan ?: return
+        val items = plan.orEmpty().filter { !working(it.app.id) }
         plan = null
+        if (items.isEmpty()) return
+        // At once, though an earlier plan may still be at work: they are taken.
+        for (item in items) {
+            cancelled.remove(item.app.id)
+            busy[item.app.id] = Busy(WAITING, cancellable = true, waiting = true)
+        }
         viewModelScope.launch {
             installLock.withLock {
                 WorkService.start(context)
                 try {
-                    for (item in items) {
-                        cancelled.remove(item.app.id)
-                        busy[item.app.id] = Busy(WAITING, cancellable = true, waiting = true)
-                    }
                     val limit = Semaphore(if (settings.parallelDownloads) PARALLEL else 1)
                     val downloads = items.map { item -> async { limit.withPermit { fetch(item) } } }
                     if (settings.downloadFirst) downloads.awaitAll()
@@ -470,19 +516,34 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     private suspend fun fetch(item: PlanItem): Fetched? {
         val id = item.app.id
         val a = app(id) ?: return null.also { clearBusy(id) }
-        val remote = item.remote
+        var remote = item.remote
         val dir = File(staging, id)
         try {
             if (id in cancelled) throw CancelledError()
             setBusy(id, Busy(DOWNLOADING, 0, remote.size, cancellable = true))
             val gh = github(a)
-            val file = File(dir, remote.fileName)
-            withContext(Dispatchers.IO) {
-                dir.deleteRecursively()
-                gh.download(remote, file, { id in cancelled }) { done, total ->
-                    setBusy(id, Busy(DOWNLOADING, done, if (total > 0) total else remote.size, cancellable = true))
+            val file = withContext(Dispatchers.IO) {
+                fun download(r: Remote): File {
+                    dir.deleteRecursively()
+                    val file = File(dir, r.fileName.substringAfterLast('/').ifEmpty { "download" })
+                    gh.download(r, file, { id in cancelled }) { done, total ->
+                        setBusy(id, Busy(DOWNLOADING, done, if (total > 0) total else r.size, cancellable = true))
+                    }
+                    return file
+                }
+                try {
+                    download(remote)
+                } catch (e: HttpError) {
+                    if (e.status != 404 && e.status != 410) throw e
+                    // Found by an earlier check, and gone since: a rolling release
+                    // replaced its files, or an artifact expired. There is a newer one.
+                    val again = gh.resolve(a.channel, a.pattern)
+                    if (again.key == remote.key) throw e
+                    remote = again
+                    download(again)
                 }
             }
+            if (remote != item.remote) update(id) { it.copy(latest = remote) }
             setBusy(id, Busy("Checking the download…"))
             val checksumNote = withContext(Dispatchers.IO) { verify(gh, remote, file) }
             val (apk, inner) = withContext(Dispatchers.IO) {
@@ -490,8 +551,10 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             }
             val info = archiveInfo(apk) ?: throw IOException("${apk.name} is not an APK Android can read")
             val pkg = info.packageName
-            if (a.packageName.isNotEmpty() && a.packageName != pkg) {
-                throw IOException("this build is $pkg, not ${a.packageName}: edit the app to pick another file")
+            // Removed while it was downloaded.
+            val now = app(id) ?: throw CancelledError()
+            if (now.packageName.isNotEmpty() && now.packageName != pkg && !now.repicked) {
+                throw IOException("this build is $pkg, not ${now.packageName}: edit the app to pick another file")
             }
             packageInfo(pkg)?.let { now ->
                 if (now.code() > info.code()) {
@@ -513,6 +576,8 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             update(id) {
                 it.copy(
                     packageName = pkg,
+                    // What was installed was another package: it stays on the phone, no longer this entry's.
+                    installed = it.installed.takeIf { _ -> it.packageName.isEmpty() || it.packageName == pkg },
                     name = label?.takeIf(String::isNotBlank) ?: it.name,
                     innerPattern = inner?.let { n -> it.innerPattern.ifEmpty { Pattern.derive(n) } } ?: it.innerPattern,
                 )
@@ -543,7 +608,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             setBusy(id, Busy("Installing…"))
             when (val outcome = Installer.install(context, fetched.apk, fetched.info.packageName, name)) {
                 is Installer.Outcome.Success -> {
-                    update(id) { it.copy(installed = fetched.record, pending = null, error = "") }
+                    update(id) { it.copy(installed = fetched.record, pending = null, error = "", repicked = false) }
                     message = "$name ${fetched.info.versionName.orEmpty()} installed${fetched.notes}"
                     return true
                 }
@@ -574,23 +639,24 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     private suspend fun saveCopy(id: String, apk: File): String {
         val tree = settings.apkFolder?.let(Uri::parse) ?: return ""
         setBusy(id, Busy("Saving the APK…"))
-        return withContext(Dispatchers.IO) {
+        return saveLock.withLock { withContext(Dispatchers.IO) {
             try {
                 if (!ApkFolder.usable(context, tree)) throw IOException("Yoink no longer has access to the folder")
-                val name = ApkFolder.save(context, tree, apk, ApkFolder.nameFor(apk.name), settings.savedApk(id))
+                val others = apps.filter { it.id != id }.mapNotNull { settings.savedApk(it.id) }.toSet()
+                val name = ApkFolder.save(context, tree, apk, ApkFolder.nameFor(apk.name), settings.savedApk(id), others)
                 settings.setSavedApk(id, name)
                 ""
             } catch (e: Exception) {
                 "; the APK was not saved to the folder: ${e.message ?: e}"
             }
-        }
+        } }
     }
 
     /** Checks the SHA-256 when the release publishes one; returns a note for the message. */
     private fun verify(gh: GitHub, remote: Remote, file: File): String {
         val url = remote.checksumUrl ?: return ""
         val text = runCatching { gh.fetchSmall(url).decodeToString() }.getOrNull() ?: return " (checksum file unreadable)"
-        val want = GitHub.findChecksum(text, remote.fileName) ?: return ""
+        val want = GitHub.findChecksum(text, remote.fileName) ?: return " (its checksum file has no SHA-256 for it)"
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { s ->
             val buf = ByteArray(256 * 1024)
@@ -613,6 +679,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
 
     fun stopManaging(id: String) {
         val a = app(id) ?: return
+        if (working(id)) return
         removeEntry(id)
         message = "Yoink no longer manages ${a.name}"
     }
@@ -620,6 +687,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     /** The package to ask Android to uninstall; the entry goes once it's gone. */
     fun beginUninstall(id: String): String? {
         val a = app(id) ?: return null
+        if (working(id)) return null
         if (a.packageName.isEmpty() || present[a.packageName] == null) {
             removeEntry(id)
             return null
@@ -646,7 +714,13 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setToken(t: String?) {
-        settings.token = t
+        try {
+            settings.token = t
+        } catch (e: Exception) {
+            // Phones whose keystore is broken have been seen.
+            message = "Android could not store the token safely, so it was not saved: ${e.message ?: e}"
+            return
+        }
         hasToken = settings.token != null
         message = if (hasToken) "Token saved" else "Token removed"
         checkToken()
@@ -726,6 +800,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     // -------------------------------------------------------------- editor
 
     fun openEditor(id: String?) {
+        if (id != null && working(id)) return
         val e = Editor(id)
         app(id ?: "")?.let { a ->
             e.repoText = a.source
@@ -755,14 +830,18 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         e.info = null
         e.offer = null
         e.busy = true
+        val asked = ++e.asked
         viewModelScope.launch {
             try {
                 val gh = GitHub(owner, repo, settings.token)
-                e.info = withContext(Dispatchers.IO) { gh.info() }
+                val info = withContext(Dispatchers.IO) { gh.info() }
+                if (e.asked != asked) return@launch // another one was looked up since
+                e.info = info
                 e.owner = owner
                 e.repo = repo
                 loadOffer(e)
             } catch (ex: Exception) {
+                if (e.asked != asked) return@launch
                 e.error = ex.message ?: ex.toString()
                 e.busy = false
             }
@@ -774,23 +853,25 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         e.busy = true
         e.offer = null
         e.error = ""
+        val asked = ++e.asked
         viewModelScope.launch {
             try {
                 val gh = GitHub(e.owner, e.repo, settings.token)
                 val offer = withContext(Dispatchers.IO) { gh.offer(e.channel) }
+                if (e.asked != asked) return@launch // another channel was picked since
                 e.offer = offer
                 if (!e.keepPattern || offer.files.none { Pattern.matches(e.pattern, it.name) }) {
                     val names = offer.files.map { it.name }
                     val best = Apk.best(names, abis) ?: Apk.best(names, abis, requireApk = false)
                     if (best != null) e.pick(best) else { e.picked = null; e.pattern = "" }
                 } else {
-                    e.picked = offer.files.firstOrNull { Pattern.matches(e.pattern, it.name) }?.name
+                    e.picked = Pattern.best(e.pattern, offer.files) { it.name }?.name
                 }
                 e.keepPattern = false
             } catch (ex: Exception) {
-                e.error = ex.message ?: ex.toString()
+                if (e.asked == asked) e.error = ex.message ?: ex.toString()
             } finally {
-                e.busy = false
+                if (e.asked == asked) e.busy = false
             }
         }
     }
@@ -798,14 +879,17 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     fun saveEditor(e: Editor) {
         val info = e.info ?: return
         if (e.pattern.isBlank()) return
+        // A plan applied while it was being edited.
+        if (e.editingId != null && working(e.editingId)) return
         val existing = e.editingId?.let { app(it) }
         val entry = if (existing != null) {
-            val changed = existing.channel != e.channel || existing.pattern != e.pattern ||
+            val changed = existing.channel != e.channel || existing.pattern != e.pattern.trim() ||
                 existing.owner != e.owner || existing.repo != e.repo
             existing.copy(
                 owner = e.owner, repo = e.repo, channel = e.channel, pattern = e.pattern.trim(), icon = e.iconMode,
                 latest = if (changed) null else existing.latest,
                 innerPattern = if (changed) "" else existing.innerPattern,
+                repicked = existing.repicked || changed,
                 error = "",
             )
         } else {
@@ -859,6 +943,8 @@ class Editor(val editingId: String?) {
     var refetchIcon by mutableStateOf(false)
     /** Editing: keep the saved pattern if the offer still matches it. */
     var keepPattern = false
+    /** Counts what GitHub was asked: only the last answer shows. */
+    var asked = 0
 
     val channel: Channel
         get() = when (channelKind) {
@@ -874,4 +960,7 @@ class Editor(val editingId: String?) {
     /** The offered files the pattern matches. */
     val matching: List<Candidate>
         get() = offer?.files?.filter { Pattern.matches(pattern.trim(), it.name) }.orEmpty()
+
+    /** The one of them that would be used. */
+    val used: Candidate? get() = Pattern.best(pattern.trim(), matching) { it.name }
 }

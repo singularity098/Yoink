@@ -58,13 +58,15 @@ object ApkFolder {
     }
 
     /**
-     * Copies [apk] into [tree] as [name] (overwriting a file of that name),
-     * and deletes [previous], the app's last saved APK, if it is another
-     * file. Returns the name it was saved as.
+     * Copies [apk] into [tree] as [wanted] (overwriting a file of that name,
+     * unless it is one of [others], the APKs of other apps), and deletes
+     * [previous], the app's last saved APK, if it is another file. Returns
+     * the name it was saved as.
      */
-    fun save(context: Context, tree: Uri, apk: File, name: String, previous: String?): String {
+    fun save(context: Context, tree: Uri, apk: File, wanted: String, previous: String?, others: Set<String>): String {
         val resolver = context.contentResolver
         val existing = children(context, tree)
+        val name = freeName(wanted, others)
         val target = existing[name]
             ?: DocumentsContract.createDocument(
                 resolver,
@@ -78,7 +80,7 @@ object ApkFolder {
         }
         // Providers may rename a new file to avoid a clash ("x (1).apk").
         val saved = existing[name]?.let { name } ?: displayName(context, target) ?: name
-        if (previous != null && previous != saved) {
+        if (previous != null && previous != saved && previous !in others) {
             existing[previous]?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
         }
         return saved
@@ -89,6 +91,13 @@ object ApkFolder {
             if (it.moveToFirst()) it.getString(0) else null
         }
     }.getOrNull()
+
+    /** [name], or `name (2).apk` and so on while another app's APK has it (many are called `app-release.apk`). */
+    fun freeName(name: String, others: Set<String>): String {
+        if (name !in others) return name
+        val stem = name.dropLast(4)
+        return generateSequence(2) { it + 1 }.map { "$stem ($it).apk" }.first { it !in others }
+    }
 
     /** The name to save an APK as: its own, made to end in .apk (a zip that is itself the APK). */
     fun nameFor(fileName: String): String {

@@ -105,6 +105,7 @@ impl Dirs {
                 .unwrap_or(id);
             anyhow::bail!("the {label} folder is not set (Options)");
         }
+        check_dir(raw)?;
         Ok(expand(raw))
     }
 
@@ -178,7 +179,14 @@ impl Settings {
         let path = config_dir().join("settings.toml");
         match std::fs::read_to_string(&path) {
             Ok(s) => toml::from_str(&s).unwrap_or_else(|e| {
-                log::warn!("{}: {e}; using the defaults", path.display());
+                // The next save writes the defaults over it.
+                let backup = path.with_extension("toml.unreadable");
+                let _ = std::fs::copy(&path, &backup);
+                log::warn!(
+                    "{}: {e}; using the defaults (a copy was kept as {})",
+                    path.display(),
+                    backup.display()
+                );
                 Settings::default()
             }),
             Err(_) => Settings::default(),
@@ -231,7 +239,7 @@ pub fn cache_dir() -> PathBuf {
 /// `~` and `~/…` become the home folder; `$HOME` too.
 pub fn expand(path: &str) -> PathBuf {
     let path = path.trim();
-    if path == "~" {
+    if path == "~" || path == "$HOME" {
         return home();
     }
     if let Some(rest) = path.strip_prefix("~/") {
@@ -241,6 +249,14 @@ pub fn expand(path: &str) -> PathBuf {
         return home().join(rest);
     }
     PathBuf::from(path)
+}
+
+/// Refuses a folder that would depend on where Yoink was started from.
+pub fn check_dir(path: &str) -> anyhow::Result<()> {
+    if !path.trim().is_empty() && !expand(path).is_absolute() {
+        anyhow::bail!("{} is not a full path: start it with / or ~/", path.trim());
+    }
+    Ok(())
 }
 
 /// The path with the home folder shown as `~`.
@@ -273,6 +289,10 @@ mod tests {
     fn expands_home() {
         let h = home();
         assert_eq!(expand("~"), h);
+        assert_eq!(expand("$HOME"), h);
+        assert_eq!(expand("$HOME/x"), h.join("x"));
+        assert!(check_dir("~/x").is_ok() && check_dir("/x").is_ok() && check_dir("").is_ok());
+        assert!(check_dir("bin").is_err() && check_dir("./bin").is_err());
         assert_eq!(expand("~/x/y"), h.join("x/y"));
         assert_eq!(expand("/opt/x"), PathBuf::from("/opt/x"));
         assert_eq!(tilde(&h.join("a")), "~/a");

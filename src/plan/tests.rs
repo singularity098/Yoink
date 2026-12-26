@@ -374,7 +374,7 @@ fn removal_deletes_everything_recorded() {
         when: 0,
     });
     app.deployments = vec![dep];
-    let t = removal(&app, None);
+    let t = removal(&Library::default(), &app, None);
     assert_eq!(t.rows().iter().filter(|r| r.verb == "Delete").count(), 1);
     let (_, res) = apply(&t, &stops(&env));
     res.unwrap();
@@ -615,4 +615,112 @@ fn flat_package_brings_its_entry_and_file_types() {
     let refresh = crate::filetypes::Refresh::of(t.touched());
     assert_eq!(refresh.mime, vec![h.join("share/mime")]);
     assert_eq!(refresh.hicolor, vec![h.join("share/icons/hicolor")]);
+}
+
+fn installed(version: &str, files: Vec<PathBuf>) -> Installed {
+    Installed {
+        key: format!("k-{version}"),
+        version: version.into(),
+        files,
+        when: 0,
+    }
+}
+
+#[test]
+fn files_shared_with_another_deployment_stay() {
+    let env = env();
+    let h = env.root.join("home");
+    let (shared, own) = (h.join("bin/tool"), h.join("bin/old"));
+    write(&shared, b"x", 0o755);
+    write(&own, b"x", 0o755);
+    let (mut app, dep) = app(Kind::Binary);
+    app.deployments[0].installed = Some(installed("v1", vec![shared.clone(), own.clone()]));
+    app.deployments.push(Deployment { id: "2".into(), ..dep });
+    app.deployments[1].installed = Some(installed("v1", vec![shared.clone()]));
+    let mut other = app.clone();
+    other.id = "o-other".into();
+    other.deployments.truncate(1);
+    other.deployments[0].installed = None;
+    let mut lib = Library { apps: vec![app.clone(), other] };
+    let deletes = |t: &Task| -> Vec<PathBuf> {
+        t.actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::Delete { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // One of its two deployments: the other still has the file.
+    let t = removal(&lib, &app, Some("1"));
+    assert_eq!(deletes(&t), vec![own.clone()]);
+    assert!(t.actions.iter().any(|a| matches!(a, Action::Note(n) if n.contains("stays"))));
+    // The whole app: once each.
+    assert_eq!(deletes(&removal(&lib, &app, None)), vec![shared.clone(), own.clone()]);
+    // Another app has it too.
+    lib.apps[1].deployments[0].installed = Some(installed("v1", vec![shared.clone()]));
+    assert_eq!(deletes(&removal(&lib, &app, None)), vec![own]);
+}
+
+#[test]
+fn the_same_folder_by_another_path_is_not_deleted() {
+    let env = env();
+    let h = env.root.join("home");
+    write(&h.join("bin/tool"), b"old", 0o755);
+    std::os::unix::fs::symlink(h.join("bin"), h.join("bin-link")).unwrap();
+    let (mut app, mut dep) = app(Kind::Binary);
+    // Installed through the link; the setting now names the folder itself.
+    dep.installed = Some(installed("v1", vec![h.join("bin-link/tool")]));
+    app.deployments = vec![dep.clone()];
+    let lib = Library { apps: vec![app.clone()] };
+    let ctx = PlanContext { dirs: &env.dirs, library: &lib };
+    let s = staged(&env, "t.zip", &[("tool", elf(true), 0o755)]);
+    let t = ready(build(&ctx, &app, &dep, &remote("t.zip", "v2"), &s).unwrap());
+    assert!(!t.actions.iter().any(|a| matches!(a, Action::Delete { .. })), "{:?}", t.actions);
+    apply(&t, &stops(&env)).1.unwrap();
+    assert_eq!(std::fs::read(h.join("bin/tool")).unwrap(), elf(true));
+}
+
+#[test]
+fn a_prefix_package_finds_its_main_executable() {
+    let env = env();
+    let lib = Library::default();
+    let ctx = PlanContext { dirs: &env.dirs, library: &lib };
+    let (app, mut dep) = app(Kind::Binary);
+    let files = [
+        ("t/bin/a-helper", elf(true), 0o755),
+        ("t/bin/tool", elf(true), 0o755),
+        ("t/lib/libt.so", elf(false), 0o644),
+    ];
+    let bin = env.root.join("home/bin");
+    let r = remote("t.tar.gz", "v1");
+    // The one named after the app, not the first.
+    let t = ready(build(&ctx, &app, &dep, &r, &staged(&env, "a", &files)).unwrap());
+    assert_eq!(t.exe, Some(bin.join("tool")));
+    // The other name goes to that one alone.
+    dep.install_name = "renamed".into();
+    let t = ready(build(&ctx, &app, &dep, &r, &staged(&env, "b", &files)).unwrap());
+    assert_eq!(t.exe, Some(bin.join("renamed")));
+    assert!(t.new_files.contains(&bin.join("a-helper")) && !t.new_files.contains(&bin.join("tool")));
+    // The one picked.
+    dep.inner = "t/bin/a-*".into();
+    let t = ready(build(&ctx, &app, &dep, &r, &staged(&env, "c", &files)).unwrap());
+    assert_eq!(t.exe, Some(bin.join("renamed")));
+    assert!(t.new_files.contains(&bin.join("tool")) && !t.new_files.contains(&bin.join("a-helper")));
+}
+
+#[test]
+fn a_folder_replaces_a_file_and_back() {
+    let env = env();
+    let (src_dir, src_file, dest) = (env.root.join("d"), env.root.join("f"), env.root.join("out/x.vst3"));
+    write(&src_dir.join("in/file"), b"in", 0o644);
+    write(&src_file, b"file", 0o644);
+    place(&src_file, &dest, false, false).unwrap();
+    place(&src_dir, &dest, true, false).unwrap();
+    assert_eq!(std::fs::read(dest.join("in/file")).unwrap(), b"in");
+    place(&src_file, &dest, false, false).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), b"file");
+    // Nothing left beside it, nor by one that fails.
+    assert!(place(&env.root.join("missing"), &dest, false, false).is_err());
+    assert_eq!(std::fs::read_dir(dest.parent().unwrap()).unwrap().count(), 1);
 }

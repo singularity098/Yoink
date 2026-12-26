@@ -29,43 +29,78 @@ pub fn field(text: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Quotes a path for an `Exec` line.
+/// Quotes a path for an `Exec` line. The backslashes are doubled, as the
+/// line is unescaped twice: as a string, then as a quoted argument.
 fn quote(path: &Path) -> String {
-    let s = path.display().to_string();
-    if s.chars().any(|c| c.is_whitespace() || "\"'\\$`".contains(c)) {
-        let escaped = s
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('`', "\\`")
-            .replace('$', "\\$");
-        format!("\"{escaped}\"")
-    } else {
-        s
+    // A lone % would start a field code (%f).
+    let s = path.display().to_string().replace('%', "%%");
+    if !s.chars().any(|c| c.is_whitespace() || "\"'\\><~|&;$*?#()`".contains(c)) {
+        return s;
+    }
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' => out += "\\\\\\\\",
+            '"' | '`' | '$' => {
+                out += "\\\\";
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Where the program of an Exec value starts: after `env` and the variables
+/// it sets (`env GDK_BACKEND=x11 app %U`), which stay.
+fn program_start(v: &str) -> usize {
+    let word_end = |at: usize| v[at..].find(char::is_whitespace).map_or(v.len(), |i| at + i);
+    let next = |at: usize| at + v[at..].len() - v[at..].trim_start().len();
+    let end = word_end(0);
+    if v[..end].rsplit('/').next() != Some("env") {
+        return 0;
+    }
+    let mut at = next(end);
+    loop {
+        let end = word_end(at);
+        let word = &v[at..end];
+        if word == "-u" {
+            at = next(word_end(next(end)));
+        } else if word.starts_with('-') || (word.contains('=') && !word.starts_with('"')) {
+            at = next(end);
+        } else {
+            // `env` on its own has no program after it.
+            return if word.is_empty() { 0 } else { at };
+        }
     }
 }
 
 /// The program part of an Exec value replaced by `exe`, its arguments kept.
 fn replace_program(value: &str, exe: &Path) -> String {
     let v = value.trim_start();
+    let (before, v) = v.split_at(program_start(v));
     let rest = if let Some(stripped) = v.strip_prefix('"') {
-        // A quoted program: up to the closing quote (not escaped).
+        // A quoted program: up to the closing quote. An escaped one has one
+        // or two backslashes of its own before it (four are one backslash).
         let mut end = None;
-        let mut escape = false;
+        let mut slashes = 0;
         for (i, c) in stripped.char_indices() {
-            if escape {
-                escape = false;
-            } else if c == '\\' {
-                escape = true;
-            } else if c == '"' {
+            if c == '\\' {
+                slashes += 1;
+                continue;
+            }
+            if c == '"' && slashes % 4 == 0 {
                 end = Some(i + 1);
                 break;
             }
+            slashes = 0;
         }
         end.map(|e| &stripped[e..]).unwrap_or("")
     } else {
         v.find(char::is_whitespace).map(|i| &v[i..]).unwrap_or("")
     };
-    format!("{}{}", quote(exe), rest)
+    format!("{before}{}{rest}", quote(exe))
 }
 
 /// An entry found in an AppImage (or package), pointed at the delivered
@@ -140,7 +175,7 @@ pub fn generate(name: &str, comment: &str, exe: &Path, icon: Option<&Path>, app_
 }
 
 fn one_line(s: &str) -> String {
-    s.replace(['\n', '\r'], " ")
+    s.replace(['\n', '\r'], " ").replace('\\', "\\\\")
 }
 
 /// Picks the winit backend: through XWayland on a Wayland desktop unless
@@ -510,6 +545,30 @@ mod tests {
         assert!(out.contains("X-Yoink-App=chippy\n"));
         assert!(!out.contains("X-AppImage-Integrate"));
         assert_eq!(out.matches("X-Yoink-App").count(), 1);
+    }
+
+    #[test]
+    fn quotes_paths() {
+        let q = |p: &str| quote(Path::new(p));
+        assert_eq!(q("/a/Tool-1.2_x86.AppImage"), "/a/Tool-1.2_x86.AppImage");
+        assert_eq!(q("/a/T (1).AppImage"), "\"/a/T (1).AppImage\"");
+        assert_eq!(q("/a/T&Co"), "\"/a/T&Co\"");
+        assert_eq!(q("/a/100%"), "/a/100%%");
+        assert_eq!(q("/a/$x"), r#""/a/\\$x""#);
+        assert_eq!(q(r"/a\b"), r#""/a\\\\b""#);
+    }
+
+    #[test]
+    fn replaces_only_the_program() {
+        let r = |v: &str| replace_program(v, Path::new("/n/x"));
+        assert_eq!(r("app %U"), "/n/x %U");
+        assert_eq!(r("app"), "/n/x");
+        assert_eq!(r("env GDK_BACKEND=x11 app --a %U"), "env GDK_BACKEND=x11 /n/x --a %U");
+        assert_eq!(r("/usr/bin/env -u A B=c app"), "/usr/bin/env -u A B=c /n/x");
+        assert_eq!(r("env"), "/n/x");
+        assert_eq!(r("environment %f"), "/n/x %f");
+        assert_eq!(r(r#""/o p/a\\"b" --new"#), "/n/x --new");
+        assert_eq!(r(r#""/o p/a\"b" --new"#), "/n/x --new");
     }
 
     #[test]
