@@ -362,10 +362,13 @@ themes, that deals only in APKs and installs them itself.
 - **Additional downloads**: an app can also save other APKs of its repository
   to the APK folder without installing them, for a build that isn't for the
   phone (a Wear OS app, say). Choose *Add a download…* in the app's ⋮ menu or
-  its edit screen and pick the file. They are listed on the app's own card and
-  checked and updated with it, a new APK replacing the previous one. If one zip
+  its edit screen and pick the file. They are checked
+  and updated with the app, a new APK replacing the previous one. A small *+* and
+  download icon next to the app's name marks an app that has them (coloured when
+  one is new, red when one failed): tap it for the list. If one zip
   holds several APKs, *APK inside the zip* says which (`wear-*.apk`). On the
-  desktop, these are an app's other deployments.
+  desktop, these are an app's other deployments, each with its own line on the
+  app's card, so there is no such icon there.
 - **Download only** (a switch in the edit screen) does the same for an app you
   don't want on the phone at all. The desktop has no such switch, as it only
   ever saves APKs.

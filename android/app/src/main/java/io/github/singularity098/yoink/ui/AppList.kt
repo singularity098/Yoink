@@ -25,9 +25,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -57,12 +60,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.singularity098.yoink.AppEntry
 import io.github.singularity098.yoink.Busy
 import io.github.singularity098.yoink.Grouping
+import io.github.singularity098.yoink.R
 import io.github.singularity098.yoink.Section
 import io.github.singularity098.yoink.Sort
 import io.github.singularity098.yoink.Status
@@ -337,13 +344,20 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: (AppEntry) -> Uni
     val present = model.present[app.packageName]
     val extras = model.extras(app.id)
     var menu by remember { mutableStateOf(false) }
+    var showExtras by remember { mutableStateOf(false) }
 
     Panel(padding = PaddingValues(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AppIcon(model, app, present != null)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(app.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        app.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (extras.isNotEmpty()) ExtrasMark(model, extras) { showExtras = true }
+                }
                 Dim("${app.source} · ${app.channel.label}", maxLines = 1)
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -390,6 +404,9 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: (AppEntry) -> Uni
                     )
                     DropdownMenuItem(text = { Text("Edit…") }, onClick = { menu = false; model.openEditor(app.id) })
                     DropdownMenuItem(text = { Text("Add a download…") }, onClick = { menu = false; model.addExtra(app.id) })
+                    if (extras.isNotEmpty()) {
+                        DropdownMenuItem(text = { Text("Additional downloads…") }, onClick = { menu = false; showExtras = true })
+                    }
                     app.latest?.web?.takeIf { it.isNotEmpty() }?.let { web ->
                         DropdownMenuItem(text = { Text("Release page") }, onClick = { menu = false; openUrl(context, web) })
                     }
@@ -399,19 +416,60 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: (AppEntry) -> Uni
             }
         }
         EntryState(model, app, busy, status)
-        if (extras.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = Palette.border, modifier = Modifier.padding(end = 8.dp))
-            Spacer(Modifier.height(8.dp))
-            Dim("Also downloads")
-            for (extra in extras) key(extra.id) { ExtraRow(model, extra, onRemove = { onRemove(extra) }) }
+        // Only while one is being downloaded, for its progress and Cancel; the rest is in the dialog.
+        for (extra in extras) key(extra.id) {
+            model.busy[extra.id]?.takeUnless { it.checking }?.let { EntryState(model, extra, it, model.status(extra)) }
         }
+    }
+    if (showExtras && extras.isNotEmpty()) ExtrasDialog(model, app, extras, onRemove, onDismiss = { showExtras = false })
+}
+
+/**
+ * Next to an app's name: updating it also downloads other APKs. In the accent
+ * colour when one of them is new, in red when one failed; a tap lists them.
+ */
+@Composable
+private fun ExtrasMark(model: YoinkModel, extras: List<AppEntry>, onClick: () -> Unit) {
+    val look = LocalLook.current
+    val failed = extras.any { it.error.isNotEmpty() }
+    val fresh = extras.any { it.latest != null && model.status(it) in setOf(Status.UpdateAvailable, Status.NotInstalled) }
+    val tint = if (failed) Palette.danger else if (fresh) look.accent else look.textDim
+    val state = if (failed) ", one failed" else if (fresh) ", one is new" else ""
+    Row(
+        Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = "Show them", onClick = onClick)
+            .semantics { contentDescription = "Also downloads ${extras.size} more APK${if (extras.size == 1) "" else "s"}$state" }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Add, null, tint = tint, modifier = Modifier.size(12.dp))
+        Icon(painterResource(R.drawable.ic_download), null, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
-/** An additional download on its app's card: its file, how it stands, and a menu of its own. */
+/** An app's additional downloads, how each stands, and their menus. */
 @Composable
-private fun ExtraRow(model: YoinkModel, extra: AppEntry, onRemove: () -> Unit) {
+private fun ExtrasDialog(model: YoinkModel, app: AppEntry, extras: List<AppEntry>, onRemove: (AppEntry) -> Unit, onDismiss: () -> Unit) {
+    val look = LocalLook.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.popup,
+        title = { Text("${app.name} also downloads", color = look.text) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (extra in extras) key(extra.id) { ExtraRow(model, extra, onRemove = { onRemove(extra) }, onLeave = onDismiss) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = look.accent) } },
+        dismissButton = {
+            TextButton(onClick = { onDismiss(); model.addExtra(app.id) }) { Text("Add a download…", color = look.text) }
+        },
+    )
+}
+
+/** An additional download: its file, how it stands, and a menu of its own. [onLeave] closes the dialog it is in. */
+@Composable
+private fun ExtraRow(model: YoinkModel, extra: AppEntry, onRemove: () -> Unit, onLeave: () -> Unit) {
     val context = LocalContext.current
     val checking = model.busy[extra.id]?.checking == true
     val busy = model.busy[extra.id]?.takeUnless { it.checking }
@@ -434,13 +492,13 @@ private fun ExtraRow(model: YoinkModel, extra: AppEntry, onRemove: () -> Unit) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Palette.bg) {
                 DropdownMenuItem(
                     text = { Text(if (again) "Download again" else "Download") },
-                    onClick = { menu = false; model.prepare(listOf(extra.id), reinstall = again) },
+                    onClick = { menu = false; onLeave(); model.prepare(listOf(extra.id), reinstall = again) },
                 )
-                DropdownMenuItem(text = { Text("Edit…") }, onClick = { menu = false; model.openEditor(extra.id) })
+                DropdownMenuItem(text = { Text("Edit…") }, onClick = { menu = false; onLeave(); model.openEditor(extra.id) })
                 extra.latest?.web?.takeIf { it.isNotEmpty() }?.let { web ->
                     DropdownMenuItem(text = { Text("Release page") }, onClick = { menu = false; openUrl(context, web) })
                 }
-                DropdownMenuItem(text = { Text("Remove…", color = Palette.danger) }, onClick = { menu = false; onRemove() })
+                DropdownMenuItem(text = { Text("Remove…", color = Palette.danger) }, onClick = { menu = false; onLeave(); onRemove() })
             }
         }
     }
