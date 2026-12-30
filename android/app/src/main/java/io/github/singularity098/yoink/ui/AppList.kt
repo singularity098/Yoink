@@ -174,6 +174,7 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
             text = {
                 Text(
                     if (installed) "Uninstall it from this phone (Android asks first), or only stop Yoink from managing it and leave it installed."
+                    else if (app.downloadOnly) "Yoink will stop managing it. An APK it saved stays in the APK folder."
                     else "Yoink will stop managing it.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -206,19 +207,21 @@ private fun summary(model: YoinkModel): Pair<String, androidx.compose.ui.graphic
     if (working > 0) return "Working on $working app${if (working == 1) "" else "s"}…" to look.paintB
     val statuses = model.apps.map { model.status(it) }
     val updates = statuses.count { it == Status.UpdateAvailable }
-    val missing = statuses.count { it == Status.NotInstalled }
+    val missing = model.apps.count { !it.downloadOnly && model.status(it) == Status.NotInstalled }
+    val unsaved = model.apps.count { it.downloadOnly && model.status(it) == Status.NotInstalled }
     val unknown = statuses.count { it == Status.Unknown }
     val errors = model.apps.count { it.error.isNotEmpty() }
     val parts = buildList {
         if (updates > 0) add("$updates update${if (updates == 1) "" else "s"} available")
         if (errors > 0) add("$errors error${if (errors == 1) "" else "s"}")
         if (missing > 0) add("$missing not installed")
+        if (unsaved > 0) add("$unsaved not downloaded")
         if (unknown > 0 && isEmpty()) add("$unknown not checked yet")
     }
     return when {
         updates > 0 -> parts.joinToString(" · ") to look.accent
         errors > 0 -> parts.joinToString(" · ") to Palette.danger
-        missing > 0 || unknown > 0 -> parts.joinToString(" · ") to look.textDim
+        missing > 0 || unsaved > 0 || unknown > 0 -> parts.joinToString(" · ") to look.textDim
         else -> "Everything up to date" to Palette.ok
     }
 }
@@ -340,12 +343,15 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (checking) Badge("Checking…", look.textDim) else when (status) {
-                        Status.NotInstalled -> Badge("Not installed", look.textDim)
+                        Status.NotInstalled -> Badge(if (app.downloadOnly) "Not downloaded" else "Not installed", look.textDim)
                         Status.UpdateAvailable -> Badge("Update: ${app.latest?.version}", look.accent)
                         Status.UpToDate -> Badge("Up to date", Palette.ok)
                         Status.Unknown -> Badge("Not checked", look.textDim)
                     }
-                    if (present != null) Dim(present.versionName.ifEmpty { "?" } + (app.installed?.version?.let { " · $it" } ?: ""), maxLines = 1)
+                    if (app.downloadOnly) Dim(
+                        listOfNotNull("Download only", app.installed?.versionName?.ifEmpty { null }, app.installed?.version).joinToString(" · "),
+                        maxLines = 1,
+                    ) else if (present != null) Dim(present.versionName.ifEmpty { "?" } + (app.installed?.version?.let { " · $it" } ?: ""), maxLines = 1)
                 }
             }
             when {
@@ -353,7 +359,7 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
                 status == Status.UpdateAvailable ->
                     BigButton("Update", primary = true, enabled = !model.planning, onClick = { model.prepare(listOf(app.id)) })
                 status == Status.NotInstalled && app.latest != null ->
-                    BigButton("Install", enabled = !model.planning, onClick = { model.prepare(listOf(app.id)) })
+                    BigButton(if (app.downloadOnly) "Download" else "Install", enabled = !model.planning, onClick = { model.prepare(listOf(app.id)) })
             }
             Box {
                 RoundIconButton(Icons.Default.MoreVert, "More", { menu = true })
@@ -364,11 +370,18 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
                         }
                     }
                     DropdownMenuItem(text = { Text("Check for updates") }, onClick = { menu = false; model.checkOne(app.id) })
+                    val again = present != null || (app.downloadOnly && app.installed != null)
                     DropdownMenuItem(
-                        text = { Text(if (present != null) "Force update (reinstall)" else "Install") },
-                        onClick = { menu = false; model.prepare(listOf(app.id), reinstall = present != null) },
+                        text = {
+                            Text(
+                                if (app.downloadOnly) { if (again) "Download again" else "Download" }
+                                else if (again) "Force update (reinstall)" else "Install"
+                            )
+                        },
+                        onClick = { menu = false; model.prepare(listOf(app.id), reinstall = again) },
                     )
                     DropdownMenuItem(text = { Text("Edit…") }, onClick = { menu = false; model.openEditor(app.id) })
+                    DropdownMenuItem(text = { Text("Download another APK…") }, onClick = { menu = false; model.openAnother(app.id) })
                     app.latest?.web?.takeIf { it.isNotEmpty() }?.let { web ->
                         DropdownMenuItem(text = { Text("Release page") }, onClick = { menu = false; openUrl(context, web) })
                     }

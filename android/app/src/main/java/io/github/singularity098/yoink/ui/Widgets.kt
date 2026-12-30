@@ -236,6 +236,19 @@ fun Meter(fraction: Float?, modifier: Modifier = Modifier) {
     }
 }
 
+/** Picks the folder APKs are saved to, with Android's folder picker. */
+@Composable
+fun PickFolderButton(model: io.github.singularity098.yoink.YoinkModel) {
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { tree -> if (tree != null) model.setApkFolder(tree) }
+    BigButton(
+        if (model.apkFolderName == null) "Pick a folder" else if (model.apkFolderLost) "Pick it again" else "Change",
+        primary = !model.canSave,
+        onClick = { runCatching { pick.launch(null) } },
+    )
+}
+
 @Composable
 fun Dim(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, color: Color? = null) {
     Text(

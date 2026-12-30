@@ -66,8 +66,8 @@ doesn't make an app the default for a type another app already opens:
 choose it with *Open With* or in System Settings → File Associations.
 
 One app can have **several deployments**, for example a plugin and its
-standalone build, or a desktop app and its Android APK, each from Releases
-or Actions.
+standalone build, a desktop app and its Android APK, or an app's phone and
+Wear OS APKs, each from Releases or Actions.
 
 ## How updating works
 
@@ -359,6 +359,13 @@ themes, that deals only in APKs and installs them itself.
 - **APK folder**: pick any folder (shared storage, an SD card, a synced or
   cloud folder) and Yoink also saves each APK it installs there, replacing
   that app's previous one. If saving fails, the install still goes ahead.
+- **Download only**: an app with this on in its edit screen has its APK saved
+  to the APK folder and never installed, for a build that isn't for the phone
+  (a Wear OS app, say). It is checked and updated like the others, a new APK
+  replacing the previous one. To add one next to an app you have, choose
+  *Download another APK…* in its ⋮ menu and pick the file. If one zip holds
+  several APKs, *APK inside the zip* says which (`wear-*.apk`). The desktop
+  has no such switch, as it only ever saves APKs: add an APK deployment.
 - **Sort** the list (the button above it) the same ways as on the
   desktop, optionally reversed.
 - **Groups** work as on the desktop: by your own groups or by developer.

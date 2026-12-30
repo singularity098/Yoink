@@ -296,6 +296,10 @@ pub fn suitability(name: &str) -> Option<i32> {
         score += 12;
     } else if n.ends_with(".apk") {
         score += 2;
+        // A watch's build: the phone's, if there is one, is likelier.
+        if n.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| ["wear", "wearos", "watch"].contains(&w)) {
+            score -= 5;
+        }
     } else if n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") || n.ends_with(".zip") || n.ends_with(".tar.zst") {
         score += 6;
     }
@@ -346,6 +350,7 @@ mod tests {
         assert_eq!(suitability("setup.exe"), None);
         assert_eq!(suitability("app-linux-x86_64.AppImage.zsync"), None);
         assert_eq!(suitability("studios-linux.zip"), suitability("studioz-linux.zip"));
+        assert!(suitability("app-wear.apk") < suitability("app.apk"));
         assert!(suitability("app-ios.zip") < suitability("app-linux.zip"));
     }
 

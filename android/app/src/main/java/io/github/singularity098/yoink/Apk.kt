@@ -14,6 +14,9 @@ object Apk {
         "x86" to listOf("x86", "i686", "i386"),
     )
 
+    /** What a Wear OS build is called. */
+    private val WATCH = listOf("wear", "wearos", "watch")
+
     private fun mentions(lower: String, alias: String): Boolean {
         var from = 0
         while (true) {
@@ -56,6 +59,8 @@ object Apk {
         }
         if (lower.contains("unsigned")) score -= 60
         if (lower.contains("debug")) score -= 5
+        // For a watch: only if there is nothing for the phone.
+        if (WATCH.any { mentions(lower, it) }) score -= 25
         return score
     }
 
@@ -72,8 +77,10 @@ object Apk {
      * The APK to install from [file]: the file itself if it is one, or the
      * APK inside it (by [innerPattern], or the likeliest), extracted next to
      * it. Returns the APK and its name inside the zip (null: not from a zip).
+     * With [downloadOnly] it isn't for this phone, so nothing is guessed: it is
+     * the only APK there, or the one [innerPattern] names.
      */
-    fun extract(file: File, innerPattern: String, abis: List<String>): Pair<File, String?> {
+    fun extract(file: File, innerPattern: String, abis: List<String>, downloadOnly: Boolean = false): Pair<File, String?> {
         if (!isZip(file)) throw IOException("${file.name} is neither an APK nor a zip")
         ZipFile(file).use { zip ->
             val names = zip.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toList()
@@ -89,8 +96,14 @@ object Apk {
             val byPattern = innerPattern.takeIf { it.isNotEmpty() }?.let { p ->
                 Pattern.best(p, apks) { it.substringAfterLast('/') }
             }
-            val chosen = byPattern ?: best(apks.map { it }, abis)
-                ?: throw IOException("${file.name} has no APK for this phone (${apks.joinToString { it.substringAfterLast('/') }})")
+            val all = apks.joinToString { it.substringAfterLast('/') }
+            val chosen = byPattern ?: if (downloadOnly) {
+                if (innerPattern.isNotEmpty()) throw IOException("${file.name} has no APK matching $innerPattern (it has $all): edit the app to change it")
+                apks.singleOrNull()
+                    ?: throw IOException("${file.name} has several APKs ($all): edit the app and fill in \"APK inside the zip\"")
+            } else {
+                best(apks, abis) ?: throw IOException("${file.name} has no APK for this phone ($all)")
+            }
             val out = File(file.parentFile, chosen.substringAfterLast('/'))
             zip.getInputStream(zip.getEntry(chosen)).use { input -> out.outputStream().use { input.copyTo(it) } }
             return out to chosen.substringAfterLast('/')

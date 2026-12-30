@@ -27,7 +27,7 @@ import io.github.singularity098.yoink.YoinkModel
 /**
  * What an update will do, shown before anything is downloaded (as the
  * desktop app's plan): each app, its version now and after, the file and
- * its size, and whether a checksum will be verified. Only Install acts.
+ * its size, and whether a checksum will be verified. Only Install (or Download) acts.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,6 +38,8 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         model.apply()
     }
+    val saves = items.any { it.app.downloadOnly }
+    val installs = items.any { !it.app.downloadOnly }
     ModalBottomSheet(
         onDismissRequest = { model.dismissPlan() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -48,6 +50,7 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
             Text(
                 when {
                     items.size > 1 -> "Update ${items.size} apps"
+                    saves -> "Download ${items[0].app.name}"
                     items[0].reinstall -> "Reinstall ${items[0].app.name}"
                     model.present[items[0].app.packageName] == null || items[0].app.installed == null -> "Install ${items[0].app.name}"
                     else -> "Update ${items[0].app.name}"
@@ -60,7 +63,7 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
                     val now = model.present[item.app.packageName]
                     Panel(Modifier.fillMaxWidth()) {
                         Text(item.app.name, style = MaterialTheme.typography.bodyLarge)
-                        val from = item.app.installed?.version?.takeIf { now != null }
+                        val from = item.app.installed?.version?.takeIf { now != null || item.app.downloadOnly }
                         Dim(if (from != null) "$from → ${item.remote.version}" else "${item.remote.version} (new)", color = look.text)
                         Dim("Downloads ${item.remote.fileName} (${formatSize(item.remote.size)})")
                         Dim(
@@ -70,6 +73,9 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
                                 else -> "No checksum is published for it."
                             }
                         )
+                        if (item.app.downloadOnly) Dim(
+                            if (model.canSave) "Saved to ${model.apkFolderName}, not installed." else "Only saved, not installed."
+                        )
                         if (item.app.packageName == model.getApplication<android.app.Application>().packageName) {
                             Dim("This is Yoink itself: it restarts once installed.", color = Palette.warn)
                         }
@@ -78,10 +84,19 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Dim("Android checks the signature and refuses an APK signed by someone else, or an older version.")
+            if (saves && !model.canSave) {
+                Dim(
+                    if (model.apkFolderLost) "Yoink lost access to the APK folder." else "Pick the folder APKs are saved to first.",
+                    color = Palette.warn,
+                )
+                Spacer(Modifier.height(8.dp))
+                PickFolderButton(model)
+                Spacer(Modifier.height(8.dp))
+            }
+            if (installs) Dim("Android checks the signature and refuses an APK signed by someone else, or an older version.")
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BigButton("Cancel", onClick = { model.dismissPlan() }, modifier = Modifier.weight(1f))
-                BigButton("Install", primary = true, enabled = model.canInstall, onClick = {
+                BigButton(if (installs) "Install" else "Download", primary = true, enabled = (!installs || model.canInstall) && (!saves || model.canSave), onClick = {
                     if (model.shouldAskNotifications) {
                         model.notificationsAsked()
                         val asked = runCatching { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }

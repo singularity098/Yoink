@@ -9,7 +9,8 @@ import java.io.IOException
 
 /**
  * A folder the user picked (with Android's folder picker) to keep a copy of
- * each installed APK in: for sharing, syncing or backing them up. Like the
+ * each installed APK in, and the APKs that are only downloaded: for
+ * sharing, syncing or backing them up. Like the
  * desktop app's APK folder, each app's new APK replaces its previous one.
  */
 object ApkFolder {

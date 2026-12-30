@@ -45,13 +45,14 @@ data class Busy(
 /** The installed package, as Android reports it. */
 data class Present(val versionName: String, val versionCode: Long, val lastUpdate: Long)
 
-/** One app in a plan: what will be downloaded and installed. */
+/** One app in a plan: what will be downloaded and installed (or only saved). */
 data class PlanItem(val app: AppEntry, val remote: Remote, val reinstall: Boolean)
 
 /** A build downloaded and checked, waiting its turn to be installed. */
 internal class Fetched(
     val apk: File,
-    val info: PackageInfo,
+    /** Null: it was only to be downloaded, and is saved already. */
+    val info: PackageInfo?,
     val label: String?,
     val record: Installed,
     val notes: String,
@@ -148,6 +149,8 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     /** The folder is set but Yoink lost access to it (revoked, or its storage removed). */
     var apkFolderLost by mutableStateOf(false)
         private set
+    /** Whether APKs can be saved: a folder is set, and Yoink has access to it. */
+    val canSave get() = apkFolderName != null && !apkFolderLost
     /** Whether the user lets Yoink install apps (Settings → Install unknown apps). */
     var canInstall by mutableStateOf(false)
         private set
@@ -179,7 +182,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     fun status(app: AppEntry): Status {
         val p = present[app.packageName]
         return when {
-            app.installed == null || app.packageName.isEmpty() || p == null -> Status.NotInstalled
+            app.installed == null || (!app.downloadOnly && (app.packageName.isEmpty() || p == null)) -> Status.NotInstalled
             app.latest == null -> Status.Unknown
             app.latest.key != app.installed.key -> Status.UpdateAvailable
             else -> Status.UpToDate
@@ -537,10 +540,11 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
                     var done = 0
                     for ((item, download) in items.zip(downloads)) {
                         val fetched = download.await() ?: continue
-                        if (install(item, fetched)) done++
+                        if (fetched.info == null || install(item, fetched, fetched.info)) done++
                     }
                     refreshPresent()
-                    if (items.size > 1) message = "$done of ${items.size} installed"
+                    val what = if (items.any { app(it.app.id)?.downloadOnly == true }) "installed or saved" else "installed"
+                    if (items.size > 1) message = "$done of ${items.size} $what"
                 } finally {
                     WorkService.stop(context)
                 }
@@ -614,8 +618,10 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             setBusy(id, Busy("Checking the download…"))
             val checksumNote = withContext(Dispatchers.IO) { verify(gh, remote, file) }
             val (apk, inner) = withContext(Dispatchers.IO) {
-                if (remote.fileName.lowercase().endsWith(".apk")) file to null else Apk.extract(file, a.innerPattern, abis)
+                if (remote.fileName.lowercase().endsWith(".apk")) file to null
+                else Apk.extract(file, a.innerPattern, abis, a.downloadOnly)
             }
+            if (a.downloadOnly) return keep(id, apk, remote, checksumNote)
             val info = archiveInfo(apk) ?: throw IOException("${apk.name} is not an APK Android can read")
             val pkg = info.packageName
             // Removed while it was downloaded.
@@ -631,11 +637,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
-            val label = info.applicationInfo?.let {
-                it.sourceDir = apk.path
-                it.publicSourceDir = apk.path
-                it.loadLabel(pm).toString()
-            }
+            val label = label(info, apk)
             val record = Installed(
                 key = remote.key, version = remote.version, fileName = remote.fileName,
                 versionName = info.versionName.orEmpty(), versionCode = info.code(), at = System.currentTimeMillis(),
@@ -664,8 +666,36 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
+    /** Saves a build that is only to be downloaded to the APK folder: that done, so is its update. */
+    private suspend fun keep(id: String, apk: File, remote: Remote, notes: String): Fetched {
+        if (!withContext(Dispatchers.IO) { Apk.isZip(apk) }) throw IOException("${apk.name} is not an APK")
+        // Null for one this phone's Android can't read (made for a newer one, say): that is no reason not to save it.
+        val info = archiveInfo(apk)
+        val label = info?.let { label(it, apk) }
+        if (id in cancelled) throw CancelledError()
+        val name = saveApk(id, apk)
+        val record = Installed(
+            key = remote.key, version = remote.version, fileName = remote.fileName,
+            versionName = info?.versionName.orEmpty(), versionCode = info?.code() ?: 0, at = System.currentTimeMillis(),
+        )
+        update(id) {
+            it.copy(installed = record, error = "", repicked = false, name = label?.takeIf(String::isNotBlank) ?: it.name)
+        }
+        message = "$name saved to ${apkFolderName ?: "the APK folder"}$notes"
+        clearBusy(id)
+        withContext(Dispatchers.IO) { File(staging, id).deleteRecursively() }
+        return Fetched(apk, null, label, record, notes)
+    }
+
+    /** The app's name, as the APK has it. */
+    private fun label(info: PackageInfo, apk: File): String? = info.applicationInfo?.let {
+        it.sourceDir = apk.path
+        it.publicSourceDir = apk.path
+        it.loadLabel(pm).toString()
+    }
+
     /** Installs one downloaded build. */
-    private suspend fun install(item: PlanItem, fetched: Fetched): Boolean {
+    private suspend fun install(item: PlanItem, fetched: Fetched, info: PackageInfo): Boolean {
         val id = item.app.id
         val a = app(id) ?: return false.also { clearBusy(id) }
         val name = fetched.label ?: a.name
@@ -673,10 +703,10 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             if (id in cancelled) throw CancelledError()
             update(id) { it.copy(pending = fetched.record) }
             setBusy(id, Busy("Installing…"))
-            when (val outcome = Installer.install(context, fetched.apk, fetched.info.packageName, name)) {
+            when (val outcome = Installer.install(context, fetched.apk, info.packageName, name)) {
                 is Installer.Outcome.Success -> {
                     update(id) { it.copy(installed = fetched.record, pending = null, error = "", repicked = false) }
-                    message = "$name ${fetched.info.versionName.orEmpty()} installed${fetched.notes}"
+                    message = "$name ${info.versionName.orEmpty()} installed${fetched.notes}"
                     return true
                 }
                 is Installer.Outcome.Failure -> {
@@ -704,18 +734,26 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
      * app's previous one. Returns a note for the message; never fails the install.
      */
     private suspend fun saveCopy(id: String, apk: File): String {
-        val tree = settings.apkFolder?.let(Uri::parse) ?: return ""
+        if (settings.apkFolder == null) return ""
+        return try {
+            saveApk(id, apk)
+            ""
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "; the APK was not saved to the folder: ${e.message ?: e}"
+        }
+    }
+
+    /** Copies the APK to the APK folder, replacing the app's previous one; returns the name it has there. */
+    private suspend fun saveApk(id: String, apk: File): String {
+        val tree = settings.apkFolder?.let(Uri::parse) ?: throw IOException("pick an APK folder in Options to save it to")
         setBusy(id, Busy("Saving the APK…"))
         return saveLock.withLock { withContext(Dispatchers.IO) {
-            try {
-                if (!ApkFolder.usable(context, tree)) throw IOException("Yoink no longer has access to the folder")
-                val others = apps.filter { it.id != id }.mapNotNull { settings.savedApk(it.id) }.toSet()
-                val name = ApkFolder.save(context, tree, apk, ApkFolder.nameFor(apk.name), settings.savedApk(id), others)
-                settings.setSavedApk(id, name)
-                ""
-            } catch (e: Exception) {
-                "; the APK was not saved to the folder: ${e.message ?: e}"
-            }
+            if (!ApkFolder.usable(context, tree)) throw IOException("Yoink no longer has access to the APK folder: pick it again in Options")
+            val others = apps.filter { it.id != id }.mapNotNull { settings.savedApk(it.id) }.toSet()
+            ApkFolder.save(context, tree, apk, ApkFolder.nameFor(apk.name), settings.savedApk(id), others)
+                .also { settings.setSavedApk(id, it) }
         } }
     }
 
@@ -871,17 +909,27 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         val e = Editor(id)
         app(id ?: "")?.let { a ->
             e.repoText = a.source
-            e.channelKind = when (val c = a.channel) {
-                is Channel.Releases -> if (c.prerelease) 1 else 0
-                is Channel.Actions -> 2
-            }
-            (a.channel as? Channel.Actions)?.let { e.workflow = it.workflow; e.branch = it.branch }
+            e.useChannel(a.channel)
             e.pattern = a.pattern
             e.keepPattern = true
             e.iconMode = a.icon
             e.group = a.group
+            e.downloadOnly = a.downloadOnly
+            e.inner = a.innerPattern
             lookUp(e)
         }
+        editor = e
+    }
+
+    /** Opens the editor to add another APK of an app's repository, only to be downloaded: its watch build, say. */
+    fun openAnother(id: String) {
+        val a = app(id) ?: return
+        val e = Editor(null)
+        e.repoText = a.source
+        e.useChannel(a.channel)
+        e.group = a.group
+        e.downloadOnly = true
+        lookUp(e)
         editor = e
     }
 
@@ -930,7 +978,12 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
                 e.offer = offer
                 if (!e.keepPattern || offer.files.none { Pattern.matches(e.pattern, it.name) }) {
                     val names = offer.files.map { it.name }
-                    val best = Apk.best(names, abis) ?: Apk.best(names, abis, requireApk = false)
+                    // The one to only download is rather one no other entry has.
+                    val taken = apps.filter { it.id != e.editingId && it.source.equals("${e.owner}/${e.repo}", ignoreCase = true) }
+                        .mapNotNull { a -> Pattern.best(a.pattern, names) { it } }
+                    val left = names - taken.toSet()
+                    val best = (if (e.downloadOnly) Apk.best(left, abis) else null)
+                        ?: Apk.best(names, abis) ?: Apk.best(names, abis, requireApk = false)
                     if (best != null) e.pick(best) else { e.picked = null; e.pattern = "" }
                 } else {
                     e.picked = Pattern.best(e.pattern, offer.files) { it.name }?.name
@@ -977,19 +1030,28 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         val entry = if (existing != null) {
             val changed = existing.channel != e.channel || existing.pattern != e.pattern.trim() ||
                 existing.owner != e.owner || existing.repo != e.repo
+            // The user's change to it; one left as it was belongs to the file it was for.
+            val innerChanged = e.innerPattern != existing.innerPattern
+            val switched = existing.downloadOnly != e.downloadOnly
             existing.copy(
                 owner = e.owner, repo = e.repo, channel = e.channel, pattern = e.pattern.trim(), icon = e.iconMode,
                 latest = if (changed) null else existing.latest,
-                innerPattern = if (changed) "" else existing.innerPattern,
-                repicked = existing.repicked || changed,
+                innerPattern = if (changed && !innerChanged) "" else e.innerPattern,
+                repicked = existing.repicked || changed || innerChanged,
                 error = "",
                 group = group,
+                downloadOnly = e.downloadOnly,
+                // Installed and saved are different things: it starts over (an installed app stays on the phone).
+                packageName = if (switched) "" else existing.packageName,
+                pending = if (switched) null else existing.pending,
+                // Another APK of the same build: that is an update.
+                installed = if (switched) null else existing.installed?.let { if (innerChanged) it.copy(key = "") else it },
             )
         } else {
             AppEntry(
                 id = UUID.randomUUID().toString(), owner = e.owner, repo = e.repo,
                 name = info.name.ifEmpty { e.repo }, channel = e.channel, pattern = e.pattern.trim(),
-                icon = e.iconMode, group = group,
+                icon = e.iconMode, group = group, innerPattern = e.innerPattern, downloadOnly = e.downloadOnly,
             )
         }
         apps = if (existing != null) apps.map { if (it.id == entry.id) entry else it } else apps + entry
@@ -1065,6 +1127,10 @@ class Editor(val editingId: String?) {
     var iconError by mutableStateOf("")
     /** [AppEntry.group], as typed. */
     var group by mutableStateOf("")
+    /** [AppEntry.downloadOnly]. */
+    var downloadOnly by mutableStateOf(false)
+    /** [AppEntry.innerPattern], as typed. */
+    var inner by mutableStateOf("")
     /** Editing: keep the saved pattern if the offer still matches it. */
     var keepPattern = false
     /** Counts what GitHub was asked: only the last answer shows. */
@@ -1075,6 +1141,18 @@ class Editor(val editingId: String?) {
             2 -> Channel.Actions(workflow.trim(), branch.trim())
             else -> Channel.Releases(channelKind == 1)
         }
+
+    fun useChannel(c: Channel) {
+        channelKind = when (c) {
+            is Channel.Releases -> if (c.prerelease) 1 else 0
+            is Channel.Actions -> 2
+        }
+        if (c is Channel.Actions) { workflow = c.workflow; branch = c.branch }
+    }
+
+    /** [inner] as a pattern: a plain name typed has its version numbers replaced, as a picked file's. */
+    val innerPattern: String
+        get() = inner.trim().let { if (it.any { c -> c == '*' || c == '?' }) it else Pattern.derive(it) }
 
     fun pick(name: String) {
         picked = name

@@ -82,7 +82,7 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                 val there = if (e.editingId != null) null else model.apps.find {
                     it.owner.equals(e.owner, ignoreCase = true) && it.repo.equals(e.repo, ignoreCase = true)
                 }
-                if (there != null) Dim("It is already in the list as ${there.name}: carry on to add it twice.")
+                if (there != null) Dim("It is already in the list as ${there.name}: carry on to add it twice (another of its APKs, say).")
 
                 SectionTitle("Builds from")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -157,7 +157,10 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                     }
                     if (e.channelKind == 2) {
                         Spacer(Modifier.height(6.dp))
-                        Dim("Actions builds come zipped: Yoink takes the APK out (the one for this phone, if there are several).")
+                        Dim(
+                            if (e.downloadOnly) "Actions builds come zipped: Yoink takes the APK out."
+                            else "Actions builds come zipped: Yoink takes the APK out (the one for this phone, if there are several)."
+                        )
                     }
 
                     SectionTitle("Pattern")
@@ -178,6 +181,43 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                         },
                         color = if (matching.isEmpty() && e.pattern.isNotBlank()) Palette.warn else null,
                     )
+
+                    if (e.channelKind == 2 || e.used?.name?.lowercase()?.endsWith(".zip") == true) {
+                        SectionTitle("APK inside the zip")
+                        Field(
+                            value = e.inner,
+                            onChange = { e.inner = it },
+                            label = "APK inside the zip",
+                            placeholder = "wear-*.apk, say",
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Dim(
+                            if (e.downloadOnly) "Only needed when the zip has several APKs: the name of the one to save, with * for what changes."
+                            else "Only needed when the zip has several APKs and Yoink picks the wrong one. Empty: the likeliest for this phone."
+                        )
+                    }
+
+                    SectionTitle("Installing")
+                    Panel {
+                        SwitchRow(
+                            "Download only",
+                            "Save the APK to the APK folder without installing it: for a watch's build, say.",
+                            e.downloadOnly,
+                        ) { e.downloadOnly = it }
+                        if (e.downloadOnly) {
+                            Spacer(Modifier.height(10.dp))
+                            if (model.canSave) Dim("It is saved to ${model.apkFolderName}.") else {
+                                Dim(
+                                    if (model.apkFolderLost) "Yoink lost access to the APK folder."
+                                    else "It needs an APK folder. Yoink then also keeps a copy there of each APK it installs.",
+                                    color = Palette.warn,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                PickFolderButton(model)
+                            }
+                        }
+                    }
                 }
             }
 

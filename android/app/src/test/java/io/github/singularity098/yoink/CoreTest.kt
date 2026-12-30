@@ -105,8 +105,9 @@ class CoreTest {
             val library = Library(file)
             assertTrue(library.load().isEmpty())
             val app = AppEntry("1", "o", "r", "R", Channel.Releases(), "r-*.apk", repicked = true)
-            library.save(listOf(app))
-            assertEquals(listOf(app), library.load())
+            val watch = app.copy(id = "2", pattern = "r-wear-*.apk", downloadOnly = true)
+            library.save(listOf(app, watch))
+            assertEquals(listOf(app, watch), library.load())
             assertFalse(kept.exists())
             // Damaged: what was in it is kept aside, as the next save replaces it.
             file.writeText("{ half a f")
@@ -186,6 +187,38 @@ class CoreTest {
         assertNull(Apk.score("app-x86.apk", listOf("x86_64")))
         // Actions artifacts: names without .apk, the Android one first.
         assertEquals("app-android", Apk.best(listOf("app-linux", "app-android", "app-windows.zip"), phone, requireApk = false))
+    }
+
+    @Test
+    fun leavesTheWatchsApkAlone() {
+        assertEquals("mobile-release.apk", Apk.best(listOf("wear-release.apk", "mobile-release.apk"), phone))
+        assertEquals("app.apk", Apk.best(listOf("app-wearos-arm64.apk", "app.apk"), phone))
+        assertEquals("app-wear.apk", Apk.best(listOf("app-wear.apk"), phone))
+        // Part of another word.
+        assertEquals(Apk.score("software.apk", phone), Apk.score("app.apk", phone))
+    }
+
+    @Test
+    fun onlyDownloadsTheApkAskedFor() {
+        val dir = kotlin.io.path.createTempDirectory("yoink").toFile()
+        try {
+            fun zip(name: String, vararg files: String) = File(dir, name).also { f ->
+                java.util.zip.ZipOutputStream(f.outputStream()).use { z ->
+                    for (n in files) { z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(n.toByteArray()); z.closeEntry() }
+                }
+            }
+            fun error(f: File, inner: String) =
+                runCatching { Apk.extract(f, inner, phone, downloadOnly = true) }.exceptionOrNull()?.message.orEmpty()
+            val both = zip("both.zip", "out/mobile-1.2.apk", "out/wear-1.2.apk")
+            assertEquals("wear-1.2.apk", Apk.extract(both, "wear-*.apk", phone, downloadOnly = true).second)
+            // Never a guess: the phone's APK isn't what was asked for.
+            assertTrue(error(both, ""), error(both, "").contains("mobile-1.2.apk, wear-1.2.apk"))
+            assertTrue(error(both, "tv-*.apk"), error(both, "tv-*.apk").contains("no APK matching"))
+            // The only one there, whatever processor it is for.
+            assertEquals("wear-x86.apk", Apk.extract(zip("one.zip", "wear-x86.apk"), "", phone, downloadOnly = true).second)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

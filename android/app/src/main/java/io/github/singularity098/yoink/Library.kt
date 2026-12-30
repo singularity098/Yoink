@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** What Yoink last installed for an app. */
+/** What Yoink last installed for an app (or saved, for one that is [AppEntry.downloadOnly]). */
 data class Installed(
     /** The [Remote.key] installed: a different one is an update. */
     val key: String,
@@ -44,7 +44,7 @@ data class AppEntry(
     val pattern: String,
     /** The APK inside a zip (Actions artifacts, zipped releases), as a glob; empty: the likeliest. */
     val innerPattern: String = "",
-    /** The Android package, once known (after the first install). */
+    /** The Android package, once known (after the first install). Always empty with [downloadOnly]. */
     val packageName: String = "",
     val installed: Installed? = null,
     /** The newest build found by the last check. */
@@ -66,6 +66,12 @@ data class AppEntry(
     val repicked: Boolean = false,
     /** The group the user put it in (empty: none). */
     val group: String = "",
+    /**
+     * Its APK is saved to the APK folder and never installed: a watch's build, say.
+     * [packageName] stays empty then: such an APK often has the same package as the
+     * phone's app, which must not be taken for it (nor uninstalled with it).
+     */
+    val downloadOnly: Boolean = false,
 ) {
     val source get() = "$owner/$repo"
     val web get() = "https://github.com/$owner/$repo"
@@ -79,6 +85,7 @@ data class AppEntry(
         .put("error", error)
         .put("pending", pending?.toJson() ?: JSONObject.NULL)
         .put("icon", icon).put("icon_at", iconAt).put("repicked", repicked).put("group", group)
+        .put("download_only", downloadOnly)
 
     companion object {
         fun fromJson(o: JSONObject) = AppEntry(
@@ -98,6 +105,7 @@ data class AppEntry(
             iconAt = o.optLong("icon_at"),
             repicked = o.optBoolean("repicked"),
             group = o.optString("group"),
+            downloadOnly = o.optBoolean("download_only"),
         )
 
         const val ICON_AUTO = "auto"
