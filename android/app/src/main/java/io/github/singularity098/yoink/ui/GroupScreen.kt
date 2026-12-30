@@ -39,7 +39,7 @@ import io.github.singularity098.yoink.YoinkModel
 @Composable
 fun GroupScreen(model: YoinkModel, e: GroupEdit, padding: PaddingValues) {
     val look = LocalLook.current
-    val apps = remember(model.apps) { model.apps.sortedBy { it.name.lowercase() } }
+    val apps = remember(model.apps) { model.cards.sortedBy { it.name.lowercase() } }
     Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", { model.closeGroup() })

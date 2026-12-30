@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.singularity098.yoink.AppEntry
+import io.github.singularity098.yoink.Busy
 import io.github.singularity098.yoink.Grouping
 import io.github.singularity098.yoink.Section
 import io.github.singularity098.yoink.Sort
@@ -111,13 +113,13 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
                 Box(Modifier.weight(1f)) { SummaryPill(text, color) }
                 if (updates.size > 1) BigButton(
                     "Update all", primary = true, enabled = !model.planning,
-                    onClick = { model.prepare(updates.map { it.id }) },
+                    onClick = { model.prepare(updates.flatMap(model::updatesOf).map { it.id }) },
                 )
             }
         }
 
         // On a line of their own: a phone's title bar has no room for both.
-        if (model.apps.size > 1) Row(
+        if (model.cards.size > 1) Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -153,12 +155,12 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
                 ) {
                     val sections = model.sections
                     if (sections.isEmpty()) items(model.sortedApps, key = { it.id }) { app ->
-                        AppRow(model, app, onRemove = { removing = app })
+                        AppRow(model, app, onRemove = { removing = it })
                     }
                     for (s in sections) {
                         item(key = s.key, contentType = "header") { GroupHeader(model, s) }
                         if (s.key !in model.collapsed) items(s.apps, key = { it.id }) { app ->
-                            AppRow(model, app, onRemove = { removing = app })
+                            AppRow(model, app, onRemove = { removing = it })
                         }
                     }
                 }
@@ -170,12 +172,14 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
         val installed = app.packageName.isNotEmpty() && model.present[app.packageName] != null
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("Remove ${app.name}?") },
+            title = { Text("Remove ${if (app.parent.isEmpty()) app.name else app.fileLabel}?") },
             text = {
                 Text(
-                    if (installed) "Uninstall it from this phone (Android asks first), or only stop Yoink from managing it and leave it installed."
+                    (if (installed) "Uninstall it from this phone (Android asks first), or only stop Yoink from managing it and leave it installed."
+                    else if (app.parent.isNotEmpty()) "Yoink will stop downloading it. An APK it saved stays in the APK folder."
                     else if (app.downloadOnly) "Yoink will stop managing it. An APK it saved stays in the APK folder."
-                    else "Yoink will stop managing it.",
+                    else "Yoink will stop managing it.") +
+                        if (model.extras(app.id).isEmpty()) "" else " Its additional downloads go from the list too; the APKs saved stay in the APK folder.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -203,10 +207,10 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
 private fun summary(model: YoinkModel): Pair<String, androidx.compose.ui.graphics.Color> {
     val look = LocalLook.current
     if (model.checking) return "Checking for updates…" to look.paintB
-    val working = model.busy.values.count { !it.checking }
+    val working = model.busy.filterValues { !it.checking }.keys.map { model.app(it)?.parent?.ifEmpty { null } ?: it }.distinct().size
     if (working > 0) return "Working on $working app${if (working == 1) "" else "s"}…" to look.paintB
     val statuses = model.apps.map { model.status(it) }
-    val updates = statuses.count { it == Status.UpdateAvailable }
+    val updates = model.updatable.size
     val missing = model.apps.count { !it.downloadOnly && model.status(it) == Status.NotInstalled }
     val unsaved = model.apps.count { it.downloadOnly && model.status(it) == Status.NotInstalled }
     val unknown = statuses.count { it == Status.Unknown }
@@ -294,7 +298,7 @@ private fun GroupsButton(model: YoinkModel) {
 private fun GroupHeader(model: YoinkModel, s: Section) {
     val look = LocalLook.current
     val folded = s.key in model.collapsed
-    val updates = s.apps.count { model.status(it) == Status.UpdateAvailable }
+    val updates = s.apps.count { model.updatesOf(it).isNotEmpty() }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(Radius)
             .clickable(onClickLabel = if (folded) "Show its apps" else "Fold it away") { model.fold(s.key) },
@@ -323,7 +327,7 @@ private fun GroupHeader(model: YoinkModel, s: Section) {
 }
 
 @Composable
-private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
+private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: (AppEntry) -> Unit) {
     val look = LocalLook.current
     val context = LocalContext.current
     // A check only changes the badge: the card keeps its size and buttons so the list doesn't jump.
@@ -331,6 +335,7 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
     val busy = model.busy[app.id]?.takeUnless { it.checking }
     val status = model.status(app)
     val present = model.present[app.packageName]
+    val extras = model.extras(app.id)
     var menu by remember { mutableStateOf(false) }
 
     Panel(padding = PaddingValues(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)) {
@@ -342,24 +347,27 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
                 Dim("${app.source} · ${app.channel.label}", maxLines = 1)
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (checking) Badge("Checking…", look.textDim) else when (status) {
-                        Status.NotInstalled -> Badge(if (app.downloadOnly) "Not downloaded" else "Not installed", look.textDim)
-                        Status.UpdateAvailable -> Badge("Update: ${app.latest?.version}", look.accent)
-                        Status.UpToDate -> Badge("Up to date", Palette.ok)
-                        Status.Unknown -> Badge("Not checked", look.textDim)
-                    }
+                    StatusBadge(app, status, checking)
                     if (app.downloadOnly) Dim(
                         listOfNotNull("Download only", app.installed?.versionName?.ifEmpty { null }, app.installed?.version).joinToString(" · "),
                         maxLines = 1,
                     ) else if (present != null) Dim(present.versionName.ifEmpty { "?" } + (app.installed?.version?.let { " · $it" } ?: ""), maxLines = 1)
                 }
             }
+            // One button for the card: the app, and its additional downloads.
+            val updates = model.updatesOf(app)
+            val missing = model.missingOf(app)
             when {
-                busy != null -> {}
-                status == Status.UpdateAvailable ->
-                    BigButton("Update", primary = true, enabled = !model.planning, onClick = { model.prepare(listOf(app.id)) })
-                status == Status.NotInstalled && app.latest != null ->
-                    BigButton(if (app.downloadOnly) "Download" else "Install", enabled = !model.planning, onClick = { model.prepare(listOf(app.id)) })
+                busy != null || extras.any { model.busy[it.id]?.checking == false } -> {}
+                app in missing ->
+                    BigButton(
+                        if (app.downloadOnly) "Download" else "Install",
+                        enabled = !model.planning, onClick = { model.prepare((missing + updates).map { it.id }) },
+                    )
+                updates.isNotEmpty() ->
+                    BigButton("Update", primary = true, enabled = !model.planning, onClick = { model.prepare(updates.map { it.id }) })
+                missing.isNotEmpty() ->
+                    BigButton("Download", enabled = !model.planning, onClick = { model.prepare(missing.map { it.id }) })
             }
             Box {
                 RoundIconButton(Icons.Default.MoreVert, "More", { menu = true })
@@ -381,15 +389,79 @@ private fun AppRow(model: YoinkModel, app: AppEntry, onRemove: () -> Unit) {
                         onClick = { menu = false; model.prepare(listOf(app.id), reinstall = again) },
                     )
                     DropdownMenuItem(text = { Text("Edit…") }, onClick = { menu = false; model.openEditor(app.id) })
-                    DropdownMenuItem(text = { Text("Download another APK…") }, onClick = { menu = false; model.openAnother(app.id) })
+                    DropdownMenuItem(text = { Text("Add a download…") }, onClick = { menu = false; model.addExtra(app.id) })
                     app.latest?.web?.takeIf { it.isNotEmpty() }?.let { web ->
                         DropdownMenuItem(text = { Text("Release page") }, onClick = { menu = false; openUrl(context, web) })
                     }
                     DropdownMenuItem(text = { Text("Repository") }, onClick = { menu = false; openUrl(context, app.web) })
-                    DropdownMenuItem(text = { Text("Remove…", color = Palette.danger) }, onClick = { menu = false; onRemove() })
+                    DropdownMenuItem(text = { Text("Remove…", color = Palette.danger) }, onClick = { menu = false; onRemove(app) })
                 }
             }
         }
+        EntryState(model, app, busy, status)
+        if (extras.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = Palette.border, modifier = Modifier.padding(end = 8.dp))
+            Spacer(Modifier.height(8.dp))
+            Dim("Also downloads")
+            for (extra in extras) key(extra.id) { ExtraRow(model, extra, onRemove = { onRemove(extra) }) }
+        }
+    }
+}
+
+/** An additional download on its app's card: its file, how it stands, and a menu of its own. */
+@Composable
+private fun ExtraRow(model: YoinkModel, extra: AppEntry, onRemove: () -> Unit) {
+    val context = LocalContext.current
+    val checking = model.busy[extra.id]?.checking == true
+    val busy = model.busy[extra.id]?.takeUnless { it.checking }
+    val status = model.status(extra)
+    val again = extra.installed != null
+    var menu by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(extra.fileLabel, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusBadge(extra, status, checking)
+                extra.installed?.let { i ->
+                    Dim(listOf(i.versionName, i.version).filter { it.isNotEmpty() }.joinToString(" · "), maxLines = 1)
+                }
+            }
+        }
+        Box {
+            RoundIconButton(Icons.Default.MoreVert, "More for ${extra.fileLabel}", { menu = true })
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Palette.bg) {
+                DropdownMenuItem(
+                    text = { Text(if (again) "Download again" else "Download") },
+                    onClick = { menu = false; model.prepare(listOf(extra.id), reinstall = again) },
+                )
+                DropdownMenuItem(text = { Text("Edit…") }, onClick = { menu = false; model.openEditor(extra.id) })
+                extra.latest?.web?.takeIf { it.isNotEmpty() }?.let { web ->
+                    DropdownMenuItem(text = { Text("Release page") }, onClick = { menu = false; openUrl(context, web) })
+                }
+                DropdownMenuItem(text = { Text("Remove…", color = Palette.danger) }, onClick = { menu = false; onRemove() })
+            }
+        }
+    }
+    EntryState(model, extra, busy, status)
+}
+
+@Composable
+private fun StatusBadge(app: AppEntry, status: Status, checking: Boolean) {
+    val look = LocalLook.current
+    if (checking) Badge("Checking…", look.textDim) else when (status) {
+        Status.NotInstalled -> Badge(if (app.downloadOnly) "Not downloaded" else "Not installed", look.textDim)
+        Status.UpdateAvailable -> Badge("Update: ${app.latest?.version}", look.accent)
+        Status.UpToDate -> Badge("Up to date", Palette.ok)
+        Status.Unknown -> Badge("Not checked", look.textDim)
+    }
+}
+
+/** Under an entry: the progress of what it is doing, else its error or the note on its build. */
+@Composable
+private fun EntryState(model: YoinkModel, app: AppEntry, busy: Busy?, status: Status) {
+    Column {
         if (busy != null) {
             Spacer(Modifier.height(10.dp))
             Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {

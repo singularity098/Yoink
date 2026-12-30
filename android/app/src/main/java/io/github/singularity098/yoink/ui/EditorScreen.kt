@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,7 +32,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.singularity098.yoink.AppEntry
 import io.github.singularity098.yoink.Editor
+import io.github.singularity098.yoink.Extras
 import io.github.singularity098.yoink.Groups
 import io.github.singularity098.yoink.Pattern
 import io.github.singularity098.yoink.YoinkModel
@@ -57,15 +61,25 @@ import io.github.singularity098.yoink.scaledIcon
 @Composable
 fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
     val look = LocalLook.current
+    // The app it is an additional download of: that one has the repository, the icon and the group.
+    val parent = model.app(e.parent)
     Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", { model.closeEditor() })
-            Text(if (e.editingId == null) "Add an app" else "Edit", style = MaterialTheme.typography.titleMedium)
+            Text(
+                when {
+                    parent != null -> if (e.editingId == null) "Add a download to ${parent.name}" else "Edit ${parent.name}'s download"
+                    e.editingId == null -> "Add an app"
+                    else -> "Edit"
+                },
+                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         ) {
-            Field(
+            if (parent != null) Dim("Another APK of ${parent.source}, saved to the APK folder without installing it: for a watch, say.")
+            else Field(
                 value = e.repoText,
                 onChange = { e.repoText = it },
                 label = "GitHub repository",
@@ -76,13 +90,15 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
             )
 
             e.info?.let { info ->
-                Spacer(Modifier.height(12.dp))
-                Text(info.name, style = MaterialTheme.typography.bodyLarge)
-                if (info.description.isNotEmpty()) Dim(info.description)
-                val there = if (e.editingId != null) null else model.apps.find {
+                if (parent == null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(info.name, style = MaterialTheme.typography.bodyLarge)
+                    if (info.description.isNotEmpty()) Dim(info.description)
+                }
+                val there = if (e.editingId != null || parent != null) null else model.cards.find {
                     it.owner.equals(e.owner, ignoreCase = true) && it.repo.equals(e.repo, ignoreCase = true)
                 }
-                if (there != null) Dim("It is already in the list as ${there.name}: carry on to add it twice (another of its APKs, say).")
+                if (there != null) Dim("It is already in the list as ${there.name}: carry on to add it twice. For another of its APKs, only to be downloaded, choose Add a download… in its menu instead.")
 
                 SectionTitle("Builds from")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,8 +136,10 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                     )
                 }
 
-                IconSection(model, e)
-                GroupSection(model, e)
+                if (parent == null) {
+                    IconSection(model, e)
+                    GroupSection(model, e)
+                }
 
                 e.offer?.let { offer ->
                     SectionTitle("Files in ${offer.version}")
@@ -198,15 +216,18 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                         )
                     }
 
-                    SectionTitle("Installing")
+                    SectionTitle(if (parent == null) "Installing" else "Saving")
                     Panel {
-                        SwitchRow(
+                        if (parent == null) SwitchRow(
                             "Download only",
                             "Save the APK to the APK folder without installing it: for a watch's build, say.",
                             e.downloadOnly,
                         ) { e.downloadOnly = it }
                         if (e.downloadOnly) {
-                            Spacer(Modifier.height(10.dp))
+                            if (parent == null) Spacer(Modifier.height(10.dp))
+                            val host = if (e.editingId != null || parent != null) null
+                                else Extras.host(model.apps, "${e.owner}/${e.repo}", e.channel)
+                            if (host != null) Dim("It goes on ${host.name}'s card, as an additional download.")
                             if (model.canSave) Dim("It is saved to ${model.apkFolderName}.") else {
                                 Dim(
                                     if (model.apkFolderLost) "Yoink lost access to the APK folder."
@@ -220,6 +241,8 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                     }
                 }
             }
+
+            if (parent == null && e.info != null) ExtrasSection(model, e)
 
             if (e.busy) {
                 Spacer(Modifier.height(16.dp))
@@ -313,6 +336,33 @@ private fun IconSection(model: YoinkModel, e: Editor) {
     if (e.iconError.isNotEmpty()) {
         Spacer(Modifier.height(6.dp))
         Dim(e.iconError, color = Palette.danger)
+    }
+}
+
+/** The app's additional downloads: a tap changes one. */
+@Composable
+private fun ExtrasSection(model: YoinkModel, e: Editor) {
+    SectionTitle("Additional downloads")
+    Panel {
+        Dim("Other APKs from this repository, saved to the APK folder along with the app but not installed: a watch's build, say.")
+        if (e.editingId == null) {
+            Dim("Add the app first, then add them here or from its menu.")
+            return@Panel
+        }
+        for (extra in model.extras(e.editingId)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Edit") { model.openEditor(extra.id, back = e) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(extra.fileLabel, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Dim(extra.channel.label, maxLines = 1)
+                }
+                Icon(Icons.Default.Edit, null, tint = LocalLook.current.textDim, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        BigButton("Add a download…", onClick = { model.addExtra(e.editingId, back = e) })
     }
 }
 

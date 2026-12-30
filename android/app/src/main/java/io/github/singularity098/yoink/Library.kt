@@ -72,8 +72,15 @@ data class AppEntry(
      * phone's app, which must not be taken for it (nor uninstalled with it).
      */
     val downloadOnly: Boolean = false,
+    /**
+     * The id of the app this is an additional download of (empty: an app of its own).
+     * It is [downloadOnly], of the same repository, and shown on that app's card.
+     */
+    val parent: String = "",
 ) {
     val source get() = "$owner/$repo"
+    /** What tells an additional download from the others: its file. */
+    val fileLabel get() = innerPattern.ifEmpty { latest?.fileName ?: installed?.fileName ?: pattern }
     val web get() = "https://github.com/$owner/$repo"
 
     fun toJson(): JSONObject = JSONObject()
@@ -85,7 +92,7 @@ data class AppEntry(
         .put("error", error)
         .put("pending", pending?.toJson() ?: JSONObject.NULL)
         .put("icon", icon).put("icon_at", iconAt).put("repicked", repicked).put("group", group)
-        .put("download_only", downloadOnly)
+        .put("download_only", downloadOnly).put("parent", parent)
 
     companion object {
         fun fromJson(o: JSONObject) = AppEntry(
@@ -106,11 +113,33 @@ data class AppEntry(
             repicked = o.optBoolean("repicked"),
             group = o.optString("group"),
             downloadOnly = o.optBoolean("download_only"),
+            parent = o.optString("parent"),
         )
 
         const val ICON_AUTO = "auto"
         const val ICON_REPO = "repo"
         const val ICON_CUSTOM = "custom"
+    }
+}
+
+/** Additional downloads: APKs saved along with an app, and shown on its card ([AppEntry.parent]). */
+object Extras {
+    /** The app a download from [source] belongs to: one from the same channel first. Null: none is in the list. */
+    fun host(apps: List<AppEntry>, source: String, channel: Channel): AppEntry? {
+        val there = apps.filter { it.parent.isEmpty() && !it.downloadOnly && it.source.equals(source, ignoreCase = true) }
+        return there.firstOrNull { it.channel == channel } ?: there.firstOrNull()
+    }
+
+    /** Makes the download-only entries part of their repository's app, if it is in the list. */
+    fun adopt(apps: List<AppEntry>): List<AppEntry> = apps.map { a ->
+        val host = if (a.downloadOnly && a.parent.isEmpty()) host(apps, a.source, a.channel) else null
+        if (host != null) a.copy(parent = host.id, group = "") else a
+    }
+
+    /** One whose app is not in the list becomes an app of its own: it would be shown nowhere. */
+    fun settle(apps: List<AppEntry>): List<AppEntry> {
+        val cards = apps.filter { it.parent.isEmpty() }.map { it.id }.toSet()
+        return apps.map { if (it.parent.isEmpty() || it.parent in cards) it else it.copy(parent = "") }
     }
 }
 
@@ -120,20 +149,24 @@ class Library(private val file: File) {
     fun load(): List<AppEntry> {
         if (!file.exists()) return emptyList()
         var damaged = false
+        var version = VERSION
         val apps = runCatching {
-            val arr = JSONObject(file.readText()).optJSONArray("apps") ?: JSONArray()
+            val o = JSONObject(file.readText())
+            version = o.optInt("version", 1)
+            val arr = o.optJSONArray("apps") ?: JSONArray()
             (0 until arr.length()).mapNotNull { i ->
                 runCatching { AppEntry.fromJson(arr.getJSONObject(i)) }.onFailure { damaged = true }.getOrNull()
             }
         }.onFailure { damaged = true }.getOrDefault(emptyList())
         if (damaged) runCatching { file.copyTo(File(file.path + ".unreadable"), overwrite = true) }
-        return apps
+        // Before version 2, an additional download was an entry of its own.
+        return Extras.settle(if (version < 2) Extras.adopt(apps) else apps)
     }
 
     fun save(apps: List<AppEntry>) {
         val arr = JSONArray()
         apps.forEach { arr.put(it.toJson()) }
-        val text = JSONObject().put("version", 1).put("apps", arr).toString(2)
+        val text = JSONObject().put("version", VERSION).put("apps", arr).toString(2)
         val tmp = File(file.path + ".tmp")
         tmp.writeText(text)
         if (!tmp.renameTo(file)) {
@@ -144,4 +177,8 @@ class Library(private val file: File) {
 
     /** Where an app's icon image is kept: the repository's, the owner's avatar, or the user's own. */
     fun iconFile(id: String) = File(file.parentFile, "icons/$id.png")
+
+    private companion object {
+        const val VERSION = 2
+    }
 }

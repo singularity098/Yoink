@@ -189,18 +189,38 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val updatable get() = apps.filter { status(it) == Status.UpdateAvailable }
+    /** The apps with a card of their own: all but the additional downloads. */
+    val cards get() = apps.filter { it.parent.isEmpty() }
+
+    /** The additional downloads on the card of app [id]. */
+    fun extras(id: String) = apps.filter { it.parent == id }
+
+    /** An app and its additional downloads. */
+    private fun family(a: AppEntry) = listOf(a) + extras(a.id)
+
+    /** An entry as messages name it. */
+    fun title(a: AppEntry): String = app(a.parent)?.let { "${it.name} (${a.fileLabel})" } ?: a.name
+
+    /** What has an update on an app's card: the app, or its additional downloads. */
+    fun updatesOf(a: AppEntry) = family(a).filter { status(it) == Status.UpdateAvailable }
+
+    /** What on an app's card was never installed or downloaded, though there is a build of it. */
+    fun missingOf(a: AppEntry) = family(a).filter { status(it) == Status.NotInstalled && it.latest != null }
+
+    /** The apps with an update on their card. */
+    val updatable get() = cards.filter { updatesOf(it).isNotEmpty() }
 
     /** The apps in the order the list shows them. */
     val sortedApps: List<AppEntry>
         get() {
+            val apps = cards
             val byName = compareBy<AppEntry> { it.name.lowercase() }
             val sorted = when (sort) {
                 Sort.Added -> apps
                 Sort.Name -> apps.sortedWith(byName)
                 // Newest first.
                 Sort.Updated -> apps.sortedWith(compareByDescending<AppEntry> { it.installed?.at ?: 0L }.then(byName))
-                Sort.Updates -> apps.sortedWith(compareByDescending<AppEntry> { status(it) == Status.UpdateAvailable }.then(byName))
+                Sort.Updates -> apps.sortedWith(compareByDescending<AppEntry> { updatesOf(it).isNotEmpty() }.then(byName))
                 Sort.Repo -> apps.sortedWith(compareBy<AppEntry> { it.source.lowercase() }.then(byName))
             }
             return if (sortReversed) sorted.reversed() else sorted
@@ -332,7 +352,8 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     /** Whether [id] is waiting for, or being, downloaded or installed; says so. */
     private fun working(id: String): Boolean {
         if (busy[id]?.checking != false) return false
-        message = "${app(id)?.name}: wait for its install to finish, or cancel it"
+        val a = app(id)
+        message = "${a?.let(::title)}: wait for its ${if (a?.downloadOnly == true) "download" else "install"} to finish, or cancel it"
         return true
     }
 
@@ -356,9 +377,11 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Checks an app, and its additional downloads. */
     fun checkOne(id: String) {
+        val a = app(id) ?: return
         viewModelScope.launch {
-            check(id)
+            family(a).map { async { check(it.id) } }.awaitAll()
             refreshPresent()
         }
     }
@@ -377,7 +400,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             if (app(id)?.asksTheSameAs(a) != true) return null
             update(id) { it.copy(latest = remote, error = "") }
             // Following the repository's icon: fetched again at most once a day.
-            if (a.icon != AppEntry.ICON_CUSTOM && System.currentTimeMillis() - a.iconAt > ICON_REFRESH) fetchIcon(id, gh)
+            if (a.parent.isEmpty() && a.icon != AppEntry.ICON_CUSTOM && System.currentTimeMillis() - a.iconAt > ICON_REFRESH) fetchIcon(id, gh)
             remote
         } catch (e: CancellationException) {
             throw e
@@ -453,7 +476,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             if (remote != now.latest || error != now.error) update(id) { it.copy(latest = remote, error = error) }
             watch(id)
             if (remote.key != now.latest?.key && remote.key != now.installed?.key) {
-                message = "${now.name}: new build ${remote.version} is ready"
+                message = "${title(now)}: new build ${remote.version} is ready"
             }
             return
         }
@@ -562,15 +585,15 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         val downloading = now.values.filter { it.label == DOWNLOADING }
         if (downloading.isNotEmpty()) {
             val what = if (downloading.size == 1) {
-                "Downloading ${now.entries.first { it.value.label == DOWNLOADING }.key.let { app(it)?.name }}"
-            } else "Downloading ${downloading.size} apps"
+                "Downloading ${now.entries.first { it.value.label == DOWNLOADING }.key.let { app(it)?.let(::title) }}"
+            } else "Downloading ${downloading.size} APKs"
             val total = if (downloading.all { it.total > 0 }) downloading.sumOf { it.total } else -1
             WorkService.show(context, what, downloading.sumOf { it.done }, total)
             return
         }
         val (id, b) = now.entries.firstOrNull { !it.value.waiting }
             ?.toPair() ?: now.entries.firstOrNull()?.toPair() ?: return
-        WorkService.show(context, "${app(id)?.name ?: "Yoink"}: ${b.label.removeSuffix("…")}")
+        WorkService.show(context, "${app(id)?.let(::title) ?: "Yoink"}: ${b.label.removeSuffix("…")}")
     }
 
     private fun setBusy(id: String, b: Busy) {
@@ -655,11 +678,11 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             setBusy(id, Busy(DOWNLOADED, cancellable = true, waiting = true))
             return Fetched(apk, info, label, record, checksumNote + savedNote)
         } catch (e: CancelledError) {
-            message = "${a.name}: cancelled"
+            message = "${title(a)}: cancelled"
         } catch (e: Exception) {
             val text = e.message ?: e.toString()
             update(id) { it.copy(error = text) }
-            message = "${a.name}: $text"
+            message = "${title(a)}: $text"
         }
         clearBusy(id)
         withContext(Dispatchers.IO) { dir.deleteRecursively() }
@@ -715,12 +738,12 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         } catch (e: CancelledError) {
-            message = "${a.name}: cancelled"
+            message = "${title(a)}: cancelled"
             return false
         } catch (e: Exception) {
             val text = e.message ?: e.toString()
             update(id) { it.copy(error = text) }
-            message = "${a.name}: $text"
+            message = "${title(a)}: $text"
             return false
         } finally {
             clearBusy(id)
@@ -784,15 +807,15 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
 
     fun stopManaging(id: String) {
         val a = app(id) ?: return
-        if (working(id)) return
+        if (family(a).any { working(it.id) }) return
         removeEntry(id)
-        message = "Yoink no longer manages ${a.name}"
+        message = if (a.parent.isEmpty()) "Yoink no longer manages ${a.name}" else "Yoink no longer downloads ${a.fileLabel}"
     }
 
     /** The package to ask Android to uninstall; the entry goes once it's gone. */
     fun beginUninstall(id: String): String? {
         val a = app(id) ?: return null
-        if (working(id)) return null
+        if (family(a).any { working(it.id) }) return null
         if (a.packageName.isEmpty() || present[a.packageName] == null) {
             removeEntry(id)
             return null
@@ -801,12 +824,16 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         return a.packageName
     }
 
+    /** Takes an app off the list, with its additional downloads. */
     private fun removeEntry(id: String) {
-        apps = apps.filter { it.id != id }
-        watched.remove(id)
+        val gone = (extras(id).map { it.id } + id).toSet()
+        apps = apps.filter { it.id !in gone }
         library.save(apps)
-        library.iconFile(id).delete()
-        settings.setSavedApk(id, null)
+        for (g in gone) {
+            watched.remove(g)
+            library.iconFile(g).delete()
+            settings.setSavedApk(g, null)
+        }
     }
 
     fun iconFile(id: String) = library.iconFile(id)
@@ -904,9 +931,10 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
 
     // -------------------------------------------------------------- editor
 
-    fun openEditor(id: String?) {
+    /** Opens the editor on an app or an additional download (null: to add an app), from the editor [back] if given. */
+    fun openEditor(id: String?, back: Editor? = null) {
         if (id != null && working(id)) return
-        val e = Editor(id)
+        val e = Editor(id, app(id ?: "")?.parent.orEmpty(), back)
         app(id ?: "")?.let { a ->
             e.repoText = a.source
             e.useChannel(a.channel)
@@ -921,20 +949,19 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         editor = e
     }
 
-    /** Opens the editor to add another APK of an app's repository, only to be downloaded: its watch build, say. */
-    fun openAnother(id: String) {
+    /** Opens the editor to add a download to an app's card: another APK of its repository, for a watch, say. */
+    fun addExtra(id: String, back: Editor? = null) {
         val a = app(id) ?: return
-        val e = Editor(null)
+        val e = Editor(null, a.id, back)
         e.repoText = a.source
         e.useChannel(a.channel)
-        e.group = a.group
         e.downloadOnly = true
         lookUp(e)
         editor = e
     }
 
     fun closeEditor() {
-        editor = null
+        editor = editor?.back
     }
 
     fun lookUp(e: Editor) {
@@ -1026,6 +1053,12 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         // A plan applied while it was being edited.
         if (e.editingId != null && working(e.editingId)) return
         val existing = e.editingId?.let { app(it) }
+        // Only to be downloaded, from the repository of an app in the list: it goes on that one's card.
+        val host = when {
+            e.parent.isNotEmpty() -> app(e.parent) ?: return closeEditor()
+            existing == null && e.downloadOnly -> Extras.host(apps, "${e.owner}/${e.repo}", e.channel)
+            else -> null
+        }
         val group = Groups.nameFor(apps.filter { it.id != e.editingId }, e.group)
         val entry = if (existing != null) {
             val changed = existing.channel != e.channel || existing.pattern != e.pattern.trim() ||
@@ -1050,18 +1083,29 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         } else {
             AppEntry(
                 id = UUID.randomUUID().toString(), owner = e.owner, repo = e.repo,
-                name = info.name.ifEmpty { e.repo }, channel = e.channel, pattern = e.pattern.trim(),
-                icon = e.iconMode, group = group, innerPattern = e.innerPattern, downloadOnly = e.downloadOnly,
+                name = host?.name ?: info.name.ifEmpty { e.repo }, channel = e.channel, pattern = e.pattern.trim(),
+                icon = if (host != null) AppEntry.ICON_AUTO else e.iconMode, group = if (host != null) "" else group,
+                innerPattern = e.innerPattern, downloadOnly = e.downloadOnly, parent = host?.id.orEmpty(),
             )
         }
-        apps = if (existing != null) apps.map { if (it.id == entry.id) entry else it } else apps + entry
+        // Its additional downloads come from the same repository.
+        val moved = extras(entry.id).filter { it.source != entry.source }.map { it.id }
+        apps = if (existing != null) apps.map {
+            when (it.id) {
+                entry.id -> entry
+                in moved -> it.copy(owner = entry.owner, repo = entry.repo, latest = null, error = "")
+                else -> it
+            }
+        } else apps + entry
         library.save(apps)
-        editor = null
+        editor = e.back
+        if (existing == null && host != null) message = "Added to ${host.name}'s card"
         val custom = e.customIcon
         val refetch = e.refetchIcon || existing?.let { it.owner != e.owner || it.repo != e.repo } == true
         viewModelScope.launch {
             val file = library.iconFile(entry.id)
             when {
+                host != null -> {} // it shows its app's
                 custom != null && e.iconMode == AppEntry.ICON_CUSTOM -> {
                     withContext(Dispatchers.IO) { file.apply { parentFile?.mkdirs(); writeBytes(custom) } }
                     apps = apps.toList() // redraw with the icon
@@ -1070,7 +1114,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
                 e.iconMode != AppEntry.ICON_CUSTOM && (refetch || existing?.icon == AppEntry.ICON_CUSTOM || !file.exists()) ->
                     fetchIcon(entry.id, GitHub(entry.owner, entry.repo, settings.token))
             }
-            check(entry.id)
+            (moved + entry.id).map { async { check(it) } }.awaitAll()
         }
     }
 }
@@ -1100,8 +1144,11 @@ class GroupEdit(val old: String, members: Set<String>) {
     var error by mutableStateOf("")
 }
 
-/** Adding or editing an app. */
-class Editor(val editingId: String?) {
+/**
+ * Adding or editing an app, or an additional download of the app [parent].
+ * [back]: the editor it was opened from, to return to.
+ */
+class Editor(val editingId: String?, val parent: String = "", val back: Editor? = null) {
     var repoText by mutableStateOf("")
     var owner by mutableStateOf("")
     var repo by mutableStateOf("")

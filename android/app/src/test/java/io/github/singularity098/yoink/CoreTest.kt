@@ -119,6 +119,39 @@ class CoreTest {
     }
 
     @Test
+    fun downloadsJoinTheirApp() {
+        val phone = AppEntry("1", "o", "r", "R", Channel.Releases(), "r-*.apk")
+        val dev = phone.copy(id = "2", channel = Channel.Actions("", ""))
+        val watch = phone.copy(id = "3", owner = "O", pattern = "r-wear-*.apk", downloadOnly = true, group = "G")
+        val devWatch = watch.copy(id = "4", channel = dev.channel)
+        val alone = watch.copy(id = "5", repo = "other")
+        // To the entry of the same channel; one whose repository has no app stays as it is.
+        val adopted = Extras.adopt(listOf(phone, dev, watch, devWatch, alone))
+        assertEquals(listOf("", "", "1", "2", ""), adopted.map { it.parent })
+        assertEquals(listOf("", "G"), listOf(adopted[2].group, adopted[4].group))
+        assertEquals(phone, Extras.host(listOf(watch, phone), "o/R", Channel.Releases(true)))
+        assertNull(Extras.host(listOf(watch), "o/r", Channel.Releases()))
+        // Its app gone: an app of its own again.
+        assertEquals(listOf(""), Extras.settle(listOf(adopted[2])).map { it.parent })
+        assertEquals(adopted, Extras.settle(adopted))
+
+        val dir = kotlin.io.path.createTempDirectory("yoink").toFile()
+        try {
+            val file = File(dir, "library.json")
+            val library = Library(file)
+            library.save(adopted)
+            assertEquals(adopted, library.load())
+            // A library from before joins them, once: later ones are as the user left them.
+            library.save(listOf(phone, watch))
+            assertEquals(listOf("", ""), library.load().map { it.parent })
+            file.writeText(JSONObject(file.readText()).put("version", 1).toString())
+            assertEquals(listOf("", "1"), library.load().map { it.parent })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun awaitedBuilds() {
         assertTrue(awaitsBuild("a newer build (#12) is in progress"))
         assertTrue(awaitsBuild("run #12 is in progress and app-* is not uploaded yet; no earlier build has it"))

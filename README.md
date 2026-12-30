@@ -359,13 +359,16 @@ themes, that deals only in APKs and installs them itself.
 - **APK folder**: pick any folder (shared storage, an SD card, a synced or
   cloud folder) and Yoink also saves each APK it installs there, replacing
   that app's previous one. If saving fails, the install still goes ahead.
-- **Download only**: an app with this on in its edit screen has its APK saved
-  to the APK folder and never installed, for a build that isn't for the phone
-  (a Wear OS app, say). It is checked and updated like the others, a new APK
-  replacing the previous one. To add one next to an app you have, choose
-  *Download another APK…* in its ⋮ menu and pick the file. If one zip holds
-  several APKs, *APK inside the zip* says which (`wear-*.apk`). The desktop
-  has no such switch, as it only ever saves APKs: add an APK deployment.
+- **Additional downloads**: an app can also save other APKs of its repository
+  to the APK folder without installing them, for a build that isn't for the
+  phone (a Wear OS app, say). Choose *Add a download…* in the app's ⋮ menu or
+  its edit screen and pick the file. They are listed on the app's own card and
+  checked and updated with it, a new APK replacing the previous one. If one zip
+  holds several APKs, *APK inside the zip* says which (`wear-*.apk`). On the
+  desktop, these are an app's other deployments.
+- **Download only** (a switch in the edit screen) does the same for an app you
+  don't want on the phone at all. The desktop has no such switch, as it only
+  ever saves APKs.
 - **Sort** the list (the button above it) the same ways as on the
   desktop, optionally reversed.
 - **Groups** work as on the desktop: by your own groups or by developer.

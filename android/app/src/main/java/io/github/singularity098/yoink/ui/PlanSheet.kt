@@ -40,6 +40,10 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
     }
     val saves = items.any { it.app.downloadOnly }
     val installs = items.any { !it.app.downloadOnly }
+    // The cards it is for: an app's additional downloads count as the app.
+    val cards = items.map { it.app.parent.ifEmpty { it.app.id } }.distinct().size
+    val main = items.firstOrNull { !it.app.downloadOnly } ?: items[0]
+    val name = (model.app(main.app.parent) ?: main.app).name
     ModalBottomSheet(
         onDismissRequest = { model.dismissPlan() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -49,11 +53,11 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
         Column(Modifier.padding(horizontal = 16.dp).navigationBarsPadding()) {
             Text(
                 when {
-                    items.size > 1 -> "Update ${items.size} apps"
-                    saves -> "Download ${items[0].app.name}"
-                    items[0].reinstall -> "Reinstall ${items[0].app.name}"
-                    model.present[items[0].app.packageName] == null || items[0].app.installed == null -> "Install ${items[0].app.name}"
-                    else -> "Update ${items[0].app.name}"
+                    cards > 1 -> "Update $cards apps"
+                    !installs -> "Download $name"
+                    main.reinstall -> "Reinstall $name"
+                    model.present[main.app.packageName] == null || main.app.installed == null -> "Install $name"
+                    else -> "Update $name"
                 },
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -62,7 +66,7 @@ fun PlanSheet(model: YoinkModel, items: List<PlanItem>) {
                 items.forEach { item ->
                     val now = model.present[item.app.packageName]
                     Panel(Modifier.fillMaxWidth()) {
-                        Text(item.app.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(model.title(item.app), style = MaterialTheme.typography.bodyLarge)
                         val from = item.app.installed?.version?.takeIf { now != null || item.app.downloadOnly }
                         Dim(if (from != null) "$from → ${item.remote.version}" else "${item.remote.version} (new)", color = look.text)
                         Dim("Downloads ${item.remote.fileName} (${formatSize(item.remote.size)})")

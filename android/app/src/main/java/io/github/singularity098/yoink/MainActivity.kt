@@ -26,6 +26,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -106,7 +107,7 @@ class MainActivity : ComponentActivity() {
                     },
                 ) { padding ->
                     when {
-                        editor != null -> EditorScreen(model, editor, padding)
+                        editor != null -> key(editor) { EditorScreen(model, editor, padding) }
                         group != null -> GroupScreen(model, group, padding)
                         options -> OptionsScreen(model, padding, onBack = { options = false })
                         else -> AppListScreen(
