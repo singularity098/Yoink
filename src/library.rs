@@ -162,6 +162,24 @@ impl Default for Formats {
     }
 }
 
+/// How the list is split into sections: the setting's value, the label.
+pub const GROUPINGS: &[(&str, &str)] = &[
+    ("group", "My groups"),
+    ("developer", "Developer"),
+    ("none", "Not grouped"),
+];
+
+/// A section of the grouped list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    /// Tells it from the others, whatever the case of its name.
+    pub key: String,
+    /// As shown (empty: the apps in no group).
+    pub name: String,
+    pub start: usize,
+    pub len: usize,
+}
+
 /// What a deployment last installed.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Installed {
@@ -256,6 +274,9 @@ pub struct App {
     pub icon_auto: bool,
     #[serde(default)]
     pub description: String,
+    /// The group the user put it in (empty: none).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
     pub deployments: Vec<Deployment>,
 }
 
@@ -288,6 +309,11 @@ impl App {
             .unwrap_or(0);
         (n + 1).to_string()
     }
+}
+
+/// Whether two names are the same group's: case makes no difference.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 pub fn slug(name: &str) -> String {
@@ -350,6 +376,63 @@ impl Library {
 
     pub fn app_mut(&mut self, id: &str) -> Option<&mut App> {
         self.apps.iter_mut().find(|a| a.id == id)
+    }
+
+    /// The user's groups, by name.
+    pub fn groups(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for a in &self.apps {
+            if !a.group.is_empty() && !out.iter().any(|g| same_name(g, &a.group)) {
+                out.push(a.group.clone());
+            }
+        }
+        out.sort_by_key(|g| g.to_lowercase());
+        out
+    }
+
+    /// A group's name as typed, or as an existing group spells it.
+    pub fn group_name(&self, typed: &str) -> String {
+        let typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.groups().into_iter().find(|g| same_name(g, &typed)).unwrap_or(typed)
+    }
+
+    /// Makes the group `name` hold exactly the apps `members`. `old` is the
+    /// name it had (empty: a new group); its other apps are left without one.
+    pub fn set_group(&mut self, old: &str, name: &str, members: &[String]) {
+        for a in &mut self.apps {
+            if members.contains(&a.id) {
+                a.group = name.to_string();
+            } else if !old.is_empty() && same_name(&a.group, old) {
+                a.group.clear();
+            }
+        }
+    }
+
+    /// Splits the sorted list into sections (see `GROUPINGS`), by name, the
+    /// apps in no group last; each keeps the order given. No sections: the
+    /// list is not split (there are no groups, say).
+    pub fn sections(&self, by: &str, order: &[usize]) -> (Vec<usize>, Vec<Section>) {
+        let name = |i: usize| match by {
+            "group" => self.apps[i].group.as_str(),
+            "developer" => match &self.apps[i].source {
+                Source::Github { owner, .. } => owner.as_str(),
+            },
+            _ => "",
+        };
+        let mut sorted = order.to_vec();
+        sorted.sort_by_key(|&i| (name(i).is_empty(), name(i).to_lowercase()));
+        let mut out: Vec<Section> = Vec::new();
+        for (at, &i) in sorted.iter().enumerate() {
+            let key = format!("{by}:{}", name(i).to_lowercase());
+            match out.last_mut() {
+                Some(s) if s.key == key => s.len += 1,
+                _ => out.push(Section { key, name: name(i).to_string(), start: at, len: 1 }),
+            }
+        }
+        if out.iter().all(|s| s.name.is_empty()) {
+            out.clear();
+        }
+        (sorted, out)
     }
 
     /// A new app id from the source: `owner-repo`, numbered if taken.
@@ -424,6 +507,45 @@ mod tests {
     }
 
     #[test]
+    fn groups() {
+        let app = |id: &str, repo: &str, group: &str| App {
+            id: id.into(),
+            name: id.into(),
+            source: Source::parse(repo).unwrap(),
+            icon: None,
+            icon_source: IconSource::None,
+            icon_auto: false,
+            description: String::new(),
+            group: group.into(),
+            deployments: Vec::new(),
+        };
+        let mut lib = Library {
+            apps: vec![app("a", "Zed/a", ""), app("b", "acme/b", "Audio tools"), app("c", "zed/c", "Art"), app("d", "acme/d", "Audio tools")],
+        };
+        assert_eq!(lib.groups(), ["Art", "Audio tools"]);
+        assert_eq!(lib.group_name("  AUDIO   tools "), "Audio tools");
+        assert_eq!(lib.group_name("New"), "New");
+        // The order given is kept within each; those in no group come last.
+        let (order, s) = lib.sections("group", &[3, 2, 1, 0]);
+        assert_eq!(order, [2, 3, 1, 0]);
+        let shown: Vec<_> = s.iter().map(|s| (s.name.as_str(), s.start, s.len)).collect();
+        assert_eq!(shown, [("Art", 0, 1), ("Audio tools", 1, 2), ("", 3, 1)]);
+        let (order, s) = lib.sections("developer", &[0, 1, 2, 3]);
+        assert_eq!(order, [1, 3, 0, 2]);
+        assert_eq!(s.len(), 2);
+        assert_eq!(lib.sections("none", &[1, 0, 2, 3]), (vec![1, 0, 2, 3], vec![]));
+        // Renamed, with one app out and another in.
+        lib.set_group("Audio tools", "Sound", &["b".into(), "a".into()]);
+        let now: Vec<_> = lib.apps.iter().map(|a| a.group.as_str()).collect();
+        assert_eq!(now, ["Sound", "Sound", "Art", ""]);
+        lib.set_group("sound", "", &[]);
+        assert_eq!(lib.groups(), ["Art"]);
+        // No groups: the list is not split.
+        lib.set_group("Art", "", &[]);
+        assert!(lib.sections("group", &[0, 1, 2, 3]).1.is_empty());
+    }
+
+    #[test]
     fn library_round_trip() {
         let mut d = Deployment::new(
             "1".into(),
@@ -449,6 +571,7 @@ mod tests {
                 icon_source: IconSource::None,
                 icon_auto: false,
                 description: String::new(),
+                group: "Tools".into(),
                 deployments: vec![d],
             }],
         };

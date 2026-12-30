@@ -1,6 +1,5 @@
 package io.github.singularity098.yoink.ui
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,9 +47,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.singularity098.yoink.AppEntry
 import io.github.singularity098.yoink.Editor
+import io.github.singularity098.yoink.Groups
 import io.github.singularity098.yoink.Pattern
 import io.github.singularity098.yoink.YoinkModel
 import io.github.singularity098.yoink.noteStandsOut
+import io.github.singularity098.yoink.scaledIcon
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,6 +121,7 @@ fun EditorScreen(model: YoinkModel, e: Editor, padding: PaddingValues) {
                 }
 
                 IconSection(model, e)
+                GroupSection(model, e)
 
                 e.offer?.let { offer ->
                     SectionTitle("Files in ${offer.version}")
@@ -209,7 +212,7 @@ private fun IconSection(model: YoinkModel, e: Editor) {
     val context = LocalContext.current
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val bytes = runCatching { scaledIcon(context, uri) }.getOrNull()
+        val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { scaledIcon(it.readBytes()) } }.getOrNull()
         if (bytes == null) {
             model.message = "That image couldn't be read"
         } else {
@@ -251,14 +254,48 @@ private fun IconSection(model: YoinkModel, e: Editor) {
         Spacer(Modifier.height(6.dp))
         Dim("The repository's icon is fetched again when you save.")
     }
+    Spacer(Modifier.height(10.dp))
+    Field(
+        value = e.iconUrl,
+        onChange = { e.iconUrl = it; e.iconError = "" },
+        label = "Or an image's address (URL)",
+        placeholder = "https://…/icon.png",
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+        keyboardActions = KeyboardActions(onGo = { model.loadIconUrl(e) }),
+        trailing = if (e.iconUrl.isBlank()) null else ({
+            RoundIconButton(Icons.Default.Check, "Use this image", { model.loadIconUrl(e) }, enabled = !e.iconBusy)
+        }),
+    )
+    if (e.iconBusy) {
+        Spacer(Modifier.height(8.dp))
+        Meter(null)
+    }
+    if (e.iconError.isNotEmpty()) {
+        Spacer(Modifier.height(6.dp))
+        Dim(e.iconError, color = Palette.danger)
+    }
 }
 
-/** The picked image as a PNG of at most 256 pixels a side (null: not an image). */
-private fun scaledIcon(context: android.content.Context, uri: android.net.Uri): ByteArray? {
-    val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
-    val scale = minOf(1f, 256f / maxOf(bitmap.width, bitmap.height))
-    val scaled = if (scale < 1f) {
-        Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
-    } else bitmap
-    return java.io.ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+/** The group the app is in: a new one typed, or one there already. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroupSection(model: YoinkModel, e: Editor) {
+    SectionTitle("Group")
+    Field(
+        value = e.group,
+        onChange = { e.group = it },
+        label = "Group",
+        placeholder = "None (Audio tools, say)",
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+    )
+    val groups = model.groups
+    if (groups.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            groups.forEach { g ->
+                val on = Groups.same(g, Groups.tidy(e.group))
+                Chip(g, on, onClick = { e.group = if (on) "" else g })
+            }
+        }
+    }
 }

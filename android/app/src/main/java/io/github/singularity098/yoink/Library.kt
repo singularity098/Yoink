@@ -64,6 +64,8 @@ data class AppEntry(
     val iconAt: Long = 0,
     /** Another file was picked since the last install: the next build may be another package. */
     val repicked: Boolean = false,
+    /** The group the user put it in (empty: none). */
+    val group: String = "",
 ) {
     val source get() = "$owner/$repo"
     val web get() = "https://github.com/$owner/$repo"
@@ -76,7 +78,7 @@ data class AppEntry(
         .put("latest", latest?.toJson() ?: JSONObject.NULL)
         .put("error", error)
         .put("pending", pending?.toJson() ?: JSONObject.NULL)
-        .put("icon", icon).put("icon_at", iconAt).put("repicked", repicked)
+        .put("icon", icon).put("icon_at", iconAt).put("repicked", repicked).put("group", group)
 
     companion object {
         fun fromJson(o: JSONObject) = AppEntry(
@@ -95,6 +97,7 @@ data class AppEntry(
             icon = o.optString("icon").ifEmpty { ICON_AUTO },
             iconAt = o.optLong("icon_at"),
             repicked = o.optBoolean("repicked"),
+            group = o.optString("group"),
         )
 
         const val ICON_AUTO = "auto"

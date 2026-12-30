@@ -4,6 +4,7 @@ import { Theme } from "theme.slint";
 import { BigButton, IconButton } from "widgets.slint";
 import { Icons, Logo } from "icons.slint";
 import { ScrollView } from "scrollview.slint";
+import { Keys } from "keys.slint";
 
 export global About {
     in-out property <bool> shown;
@@ -91,6 +92,9 @@ export component AboutDialog inherits Rectangle {
         init => { self.focus(); }
         key-pressed(e) => {
             if e.text == Key.Escape || e.text == Key.Return { root.close(); }
+            if Keys.scrolls(e.text) {
+                view.viewport-y = Keys.scrolled(e.text, view.viewport-y, view.visible-height, view.viewport-height);
+            }
             accept
         }
     }
@@ -109,7 +113,7 @@ export component AboutDialog inherits Rectangle {
         // Clicks on the card stay on it.
         TouchArea { }
         // Scrolls in a window too low for it.
-        ScrollView {
+        view := ScrollView {
             width: 100%;
             height: 100%;
             viewport-width: self.width;

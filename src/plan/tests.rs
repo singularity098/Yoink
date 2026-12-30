@@ -63,6 +63,7 @@ fn app(kind: Kind) -> (App, Deployment) {
         icon_source: IconSource::None,
         icon_auto: false,
         description: String::new(),
+        group: String::new(),
         deployments: vec![dep.clone()],
     };
     (app, dep)

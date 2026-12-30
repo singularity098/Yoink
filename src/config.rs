@@ -147,6 +147,10 @@ pub struct Settings {
     /// The order of the app list: added, name, updated, updates, repo.
     pub sort: String,
     pub sort_reversed: bool,
+    /// How the list is split into sections: group, developer, none.
+    pub group_by: String,
+    /// The sections folded away, by key.
+    pub collapsed: Vec<String>,
     /// The fingerprint of the token whose (read-only) access warning was
     /// dismissed; another token warns again.
     pub token_warning_dismissed: String,
@@ -169,6 +173,8 @@ impl Default for Settings {
             maximized: false,
             sort: "added".into(),
             sort_reversed: false,
+            group_by: "group".into(),
+            collapsed: Vec::new(),
             token_warning_dismissed: String::new(),
         }
     }

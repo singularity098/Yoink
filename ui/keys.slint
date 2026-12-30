@@ -1,0 +1,37 @@
+// Scrolling and picking with the arrow keys, Page Up, Page Down, Home and
+// End: the arithmetic every scrolling part of the window shares.
+
+export global Keys {
+    pure public function scrolls(key: string) -> bool {
+        key == Key.UpArrow || key == Key.DownArrow || key == Key.PageUp || key == Key.PageDown || key == Key.Home || key == Key.End
+    }
+
+    // Where a view scrolled to `y` (a viewport-y: 0 or below) goes.
+    pure public function scrolled(key: string, y: length, visible: length, total: length) -> length {
+        max(min(0px, visible - total), min(0px,
+            key == Key.UpArrow ? y + 60px
+            : key == Key.DownArrow ? y - 60px
+            : key == Key.PageUp ? y + visible * 0.9
+            : key == Key.PageDown ? y - visible * 0.9
+            : key == Key.Home ? 0px
+            : key == Key.End ? -total
+            : y))
+    }
+
+    // Which of `count` rows is picked after row `i` (-1: none), with `page` rows in view.
+    pure public function moved(key: string, i: int, count: int, page: int) -> int {
+        max(0, min(count - 1,
+            key == Key.UpArrow ? i - 1
+            : key == Key.DownArrow ? i + 1
+            : key == Key.PageUp ? i - page
+            : key == Key.PageDown ? i + page
+            : key == Key.Home ? 0
+            : key == Key.End ? count - 1
+            : i))
+    }
+
+    // Where a view scrolled to `y` goes to show what is at `top`, `height` tall.
+    pure public function reveal(top: length, height: length, y: length, visible: length) -> length {
+        top < -y ? -top : top + height > visible - y ? visible - top - height : y
+    }
+}

@@ -27,8 +27,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -57,6 +60,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.singularity098.yoink.AppEntry
+import io.github.singularity098.yoink.Grouping
+import io.github.singularity098.yoink.Section
 import io.github.singularity098.yoink.Sort
 import io.github.singularity098.yoink.Status
 import io.github.singularity098.yoink.YoinkModel
@@ -77,10 +82,6 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
         ) {
             Text("Yoink", style = MaterialTheme.typography.titleLarge)
             Spacer1()
-            if (model.apps.size > 1) {
-                SortButton(model)
-                Spacer(Modifier.width(4.dp))
-            }
             RoundIconButton(Icons.Default.Refresh, "Check for updates", { model.checkAll() }, enabled = !model.checking && model.apps.isNotEmpty())
             RoundIconButton(Icons.Default.Settings, "Options", onOptions)
         }
@@ -115,6 +116,15 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
             }
         }
 
+        // On a line of their own: a phone's title bar has no room for both.
+        if (model.apps.size > 1) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.weight(1f, fill = false)) { SortButton(model) }
+            GroupsButton(model)
+        }
+
         PullToRefreshBox(
             isRefreshing = model.checking,
             onRefresh = { model.checkAll() },
@@ -141,8 +151,15 @@ fun AppListScreen(model: YoinkModel, padding: PaddingValues, onOptions: () -> Un
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(model.sortedApps, key = { it.id }) { app ->
+                    val sections = model.sections
+                    if (sections.isEmpty()) items(model.sortedApps, key = { it.id }) { app ->
                         AppRow(model, app, onRemove = { removing = app })
+                    }
+                    for (s in sections) {
+                        item(key = s.key, contentType = "header") { GroupHeader(model, s) }
+                        if (s.key !in model.collapsed) items(s.apps, key = { it.id }) { app ->
+                            AppRow(model, app, onRemove = { removing = app })
+                        }
                     }
                 }
             }
@@ -245,6 +262,59 @@ private fun SortButton(model: YoinkModel) {
                 onClick = { open = false; model.changeSortReversed(!model.sortReversed) },
                 trailingIcon = { if (model.sortReversed) Icon(Icons.Default.Check, "On") },
             )
+        }
+    }
+}
+
+/** Makes groups, and picks how the list is split into them, as the desktop's Groups button does. */
+@Composable
+private fun GroupsButton(model: YoinkModel) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        BigButton("Groups", onClick = { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.bg) {
+            for (g in Grouping.entries) {
+                DropdownMenuItem(
+                    text = { Text(g.label) },
+                    onClick = { open = false; model.chooseGrouping(g) },
+                    trailingIcon = { if (g == model.groupBy) Icon(Icons.Default.Check, "Selected") },
+                )
+            }
+            HorizontalDivider(color = Palette.border)
+            DropdownMenuItem(text = { Text("New group…") }, onClick = { open = false; model.openGroup() })
+        }
+    }
+}
+
+/** The line above a section of the list: a tap folds it away. */
+@Composable
+private fun GroupHeader(model: YoinkModel, s: Section) {
+    val look = LocalLook.current
+    val folded = s.key in model.collapsed
+    val updates = s.apps.count { model.status(it) == Status.UpdateAvailable }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(Radius)
+            .clickable(onClickLabel = if (folded) "Show its apps" else "Fold it away") { model.fold(s.key) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            if (folded) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
+            null, tint = look.textDim, modifier = Modifier.size(22.dp),
+        )
+        Text(
+            s.name.ifEmpty { "Not in a group" },
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (s.name.isEmpty()) look.textDim else look.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Dim("${s.apps.size} app${if (s.apps.size == 1) "" else "s"}", maxLines = 1)
+        if (updates > 0) Badge("$updates update${if (updates == 1) "" else "s"}", look.accent)
+        if (model.groupBy == Grouping.Group && s.name.isNotEmpty()) {
+            Spacer1()
+            RoundIconButton(Icons.Default.Edit, "Edit the group ${s.name}", { model.openGroup(s.name) })
         }
     }
 }

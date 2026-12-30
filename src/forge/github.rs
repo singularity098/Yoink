@@ -481,6 +481,27 @@ fn image_aspect(bytes: &[u8]) -> Option<f64> {
     (w > 0.0 && h > 0.0).then(|| w.max(h) / w.min(h))
 }
 
+/// Whether a file is named by an application id that ends in the repository's
+/// name (`ai.storyteller.photocraft`), as icons in an icon theme are.
+fn app_id_names(stem: &str, repo: &str) -> bool {
+    stem.matches('.').count() >= 2 && stem.strip_suffix(repo).is_some_and(|s| s.ends_with('.'))
+}
+
+/// Whether an image's name holds a word that is neither the repository's nor
+/// a usual one for an icon: another product's logo (`artcraft-mark`), or one
+/// for something else (`bookmark`).
+fn names_another(stem: &str, repo: &str) -> bool {
+    const USUAL: &[&str] = &[
+        "icon", "icons", "appicon", "logo", "logos", "mark", "logomark", "symbol", "app", "application", "main",
+        "default", "launcher", "desktop", "window", "color", "colour", "dark", "light", "black", "white", "full",
+        "square", "round", "rounded", "circle", "transparent", "small", "large", "big", "foreground", "scalable",
+        "project", "org", "com",
+    ];
+    stem.split(|c: char| !c.is_alphabetic())
+        .filter(|w| w.chars().count() >= 3)
+        .any(|w| !USUAL.contains(&w) && !repo.contains(w) && !w.contains(repo) && !app_id_names(stem, repo))
+}
+
 /// How likely a repository file is to be the app's icon (None: not one).
 fn icon_score(path: &str, repo: &str) -> Option<i32> {
     let lower = path.to_ascii_lowercase();
@@ -500,7 +521,7 @@ fn icon_score(path: &str, repo: &str) -> Option<i32> {
     let mut score = ext_score;
     let named = if stem == format!("{repo}-icon") || stem == format!("{repo}_icon") {
         65
-    } else if stem == repo {
+    } else if stem == repo || app_id_names(stem, repo) {
         60
     } else if ["icon", "logo", "mark", "symbol"].iter().any(|w| stem.contains(w)) {
         40
@@ -510,6 +531,9 @@ fn icon_score(path: &str, repo: &str) -> Option<i32> {
         return None;
     };
     score += named;
+    if names_another(stem, repo) {
+        score -= 25;
+    }
     if lower.contains("icon") && lower.contains("hicolor") {
         score += 5;
     }
@@ -700,6 +724,25 @@ mod tests {
         let big = icon_score("icons/256x256/logo.png", "x").unwrap();
         let small = icon_score("icons/16x16/logo.png", "x").unwrap();
         assert!(big > small);
+    }
+
+    #[test]
+    fn icon_named_by_app_id_beats_another_products_logo() {
+        // storytold/photocraft: its icon theme, and its maker's other logo.
+        let score = |p: &str| icon_score(p, "photocraft").unwrap();
+        let dir = "assets/app-icon/hicolor";
+        let icon = score(&format!("{dir}/256x256/apps/ai.storyteller.photocraft.png"));
+        for other in [
+            "docs/brand/artcraft-mark.svg",
+            "docs/brand/artcraft-logo.svg",
+            "assets/app-icon/photocraft-nightly.png",
+            "assets/app-icon/hicolor/32x32/apps/ai.storyteller.photocraft.png",
+        ] {
+            assert!(icon > score(other), "{other}");
+        }
+        assert!(!names_another("yoink-logo-dark", "yoink-desktop"));
+        assert!(!names_another("my_app_icon_512", "my-app"));
+        assert!(names_another("bookmark", "x-app"));
     }
 
     #[test]

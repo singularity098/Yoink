@@ -29,6 +29,20 @@ export struct AppRow {
     updatable: bool,
 }
 
+// A section of the list: a run of its rows.
+export struct GroupRow {
+    // Empty: the list is not split, or these are in no group.
+    name: string,
+    // Shows a line with its name above it.
+    header: bool,
+    // One of the user's groups, which can be edited.
+    editable: bool,
+    start: int,
+    len: int,
+    updates: int,
+    collapsed: bool,
+}
+
 // A folder setting.
 export struct DirRow {
     id: string,

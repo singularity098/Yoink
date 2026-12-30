@@ -1,10 +1,11 @@
 // The itemised plan shown before anything is installed or removed, the
 // picker for files only you can choose, and the remove question.
 import { Theme } from "theme.slint";
-import { BigButton, IconButton } from "widgets.slint";
+import { BigButton, IconButton, TextField } from "widgets.slint";
 import { Icon, Icons, MoreIcons } from "icons.slint";
 import { PlanRow, PickOpt } from "types.slint";
 import { ScrollView } from "scrollview.slint";
+import { Keys } from "keys.slint";
 
 export global PlanView {
     in-out property <bool> shown;
@@ -38,6 +39,21 @@ export global Confirm {
     in property <bool> has-files;
     callback remove-files();
     callback forget();
+    callback cancel();
+}
+
+// Making or editing a group: its name, and which apps are in it.
+export global Groups {
+    in-out property <bool> shown;
+    // An existing group (else a new one).
+    in property <bool> editing;
+    in-out property <string> name;
+    in property <string> error;
+    in property <[PickOpt]> options;
+    callback toggle(int);
+    callback save();
+    // The group goes; its apps stay.
+    callback disband();
     callback cancel();
 }
 
@@ -92,116 +108,212 @@ component Verb inherits Rectangle {
 export component PlanDialog inherits Frame {
     w: min(980px, root.width - 40px);
     h: min(780px, root.height - 40px);
-    VerticalLayout {
-        padding: 18px;
-        spacing: 12px;
-        HorizontalLayout {
-            spacing: 12px;
-            Icon {
-                y: (parent.height - self.height) / 2;
-                width: 26px;
-                height: 26px;
-                line: PlanView.danger ? Icons.trash-line : MoreIcons.box-line;
-                weight: 1.5;
-                tint: PlanView.danger ? Theme.danger : Theme.paint;
+    init => { scope.focus(); }
+    scope := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if !PlanView.applying { PlanView.cancel(); }
+                return accept;
             }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                Text {
-                    text: PlanView.title;
-                    font-size: Theme.font-large;
-                    color: Theme.text;
-                }
-                Text {
-                    text: PlanView.summary;
-                    font-size: Theme.font-small;
-                    color: Theme.text-dim;
-                    wrap: word-wrap;
-                }
+            if Keys.scrolls(e.text) {
+                view.viewport-y = Keys.scrolled(e.text, view.viewport-y, view.visible-height, view.viewport-height);
+                return accept;
             }
+            reject
         }
-        Rectangle {
-            vertical-stretch: 1;
-            border-radius: 10px;
-            background: Theme.surface-2;
-            border-width: 1px;
-            border-color: Theme.border;
-            ScrollView {
-                // Drag to scroll, for touchscreens (winit gives touches as mouse events).
-                mouse-drag-pan-enabled: true;
-                x: 8px;
-                y: 8px;
-                width: parent.width - 16px;
-                height: parent.height - 16px;
-                viewport-height: rows.preferred-height;
-                viewport-width: self.visible-width;
-                rows := VerticalLayout {
-                    width: parent.visible-width;
-                    spacing: 3px;
-                    padding-right: 6px;
-                    for r in PlanView.rows: HorizontalLayout {
-                        spacing: 10px;
-                        padding-top: r.tone == 0 ? 10px : 0;
-                        min-height: r.tone == 0 ? 38px : 26px;
-                        if r.tone == 0: Text {
-                            text: r.text;
-                            color: Theme.text;
-                            font-size: Theme.font;
-                            font-weight: Theme.regular;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
-                        if r.tone == 0: Text {
-                            text: r.detail;
-                            color: Theme.accent;
-                            font-size: Theme.font-small;
-                            vertical-alignment: center;
-                            horizontal-stretch: 0;
-                        }
-                        if r.tone != 0: Verb {
-                            y: (parent.height - self.height) / 2;
-                            tone: r.tone;
-                            text: r.verb;
-                        }
-                        if r.tone != 0: Text {
-                            text: r.text;
-                            color: r.tone == 7 ? Theme.text-dim : r.tone == 8 ? Theme.warn.brighter(20%) : Theme.text;
-                            font-size: Theme.font-small + 1px;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            wrap: word-wrap;
-                        }
-                        if r.tone != 0 && r.detail != "": Text {
-                            text: r.detail;
-                            color: r.tone == 8 ? Theme.warn : Theme.text-faint;
-                            font-size: Theme.font-small;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            horizontal-stretch: 0;
-                            max-width: 300px;
-                            wrap: word-wrap;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 26px;
+                    height: 26px;
+                    line: PlanView.danger ? Icons.trash-line : MoreIcons.box-line;
+                    weight: 1.5;
+                    tint: PlanView.danger ? Theme.danger : Theme.paint;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text {
+                        text: PlanView.title;
+                        font-size: Theme.font-large;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: PlanView.summary;
+                        font-size: Theme.font-small;
+                        color: Theme.text-dim;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: 10px;
+                background: Theme.surface-2;
+                border-width: 1px;
+                border-color: Theme.border;
+                view := ScrollView {
+                    // Drag to scroll, for touchscreens (winit gives touches as mouse events).
+                    mouse-drag-pan-enabled: true;
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height - 16px;
+                    viewport-height: rows.preferred-height;
+                    viewport-width: self.visible-width;
+                    rows := VerticalLayout {
+                        width: parent.visible-width;
+                        spacing: 3px;
+                        // Clear of the scrollbar.
+                        padding-right: 14px;
+                        for r in PlanView.rows: HorizontalLayout {
+                            spacing: 10px;
+                            padding-top: r.tone == 0 ? 10px : 0;
+                            min-height: r.tone == 0 ? 38px : 26px;
+                            if r.tone == 0: Text {
+                                text: r.text;
+                                color: Theme.text;
+                                font-size: Theme.font;
+                                font-weight: Theme.regular;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if r.tone == 0: Text {
+                                text: r.detail;
+                                color: Theme.accent;
+                                font-size: Theme.font-small;
+                                vertical-alignment: center;
+                                horizontal-stretch: 0;
+                            }
+                            if r.tone != 0: Verb {
+                                y: (parent.height - self.height) / 2;
+                                tone: r.tone;
+                                text: r.verb;
+                            }
+                            if r.tone != 0: Text {
+                                text: r.text;
+                                color: r.tone == 7 ? Theme.text-dim : r.tone == 8 ? Theme.warn.brighter(20%) : Theme.text;
+                                font-size: Theme.font-small + 1px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                            if r.tone != 0 && r.detail != "": Text {
+                                text: r.detail;
+                                color: r.tone == 8 ? Theme.warn : Theme.text-faint;
+                                font-size: Theme.font-small;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                                horizontal-stretch: 0;
+                                max-width: 300px;
+                                wrap: word-wrap;
+                            }
                         }
                     }
                 }
             }
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: end;
-            BigButton {
-                text: "Cancel";
-                enabled: !PlanView.applying;
-                tip: "Nothing changes; the downloads are discarded";
-                clicked => { PlanView.cancel(); }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                BigButton {
+                    text: "Cancel";
+                    enabled: !PlanView.applying;
+                    tip: "Nothing changes; the downloads are discarded";
+                    clicked => { PlanView.cancel(); }
+                }
+                BigButton {
+                    text: PlanView.applying ? "Working…" : PlanView.apply-text;
+                    icon-line: PlanView.danger ? Icons.trash-line : Icons.check;
+                    primary: !PlanView.danger;
+                    danger: PlanView.danger;
+                    enabled: PlanView.can-apply && !PlanView.applying;
+                    clicked => { PlanView.apply(); }
+                }
             }
-            BigButton {
-                text: PlanView.applying ? "Working…" : PlanView.apply-text;
-                icon-line: PlanView.danger ? Icons.trash-line : Icons.check;
-                primary: !PlanView.danger;
-                danger: PlanView.danger;
-                enabled: PlanView.can-apply && !PlanView.applying;
-                clicked => { PlanView.apply(); }
+        }
+    }
+}
+
+// Rows to tick, scrolling: with the mouse, or the arrow keys and Space.
+component PickList inherits Rectangle {
+    in property <[PickOpt]> options;
+    // Several can be ticked: the arrow keys only move, Space ticks.
+    in property <bool> multi;
+    callback toggle(int);
+    callback accepted();
+    public function focus-list() { scope.focus(); }
+
+    property <int> current: -1;
+    vertical-stretch: 1;
+    border-radius: 10px;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: scope.has-focus ? Theme.paint-b : Theme.border;
+
+    scope := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return { root.accepted(); return accept; }
+            if root.options.length == 0 { return reject; }
+            if e.text == Key.Space {
+                if root.current >= 0 { root.toggle(root.current); }
+                return accept;
+            }
+            if !Keys.scrolls(e.text) { return reject; }
+            root.current = Keys.moved(e.text, root.current, root.options.length, max(1, floor(view.visible-height / 40px)));
+            view.viewport-y = Keys.reveal(root.current * 40px, 40px, view.viewport-y, view.visible-height);
+            if !root.multi { root.toggle(root.current); }
+            accept
+        }
+        view := ScrollView {
+            // Drag to scroll, for touchscreens (winit gives touches as mouse events).
+            mouse-drag-pan-enabled: true;
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: parent.height - 12px;
+            viewport-height: root.options.length * 40px;
+            viewport-width: self.visible-width;
+            for o[i] in root.options: Rectangle {
+                x: 0;
+                y: i * 40px;
+                // Clear of the scrollbar.
+                width: view.visible-width - (view.viewport-height > view.visible-height ? 14px : 0px);
+                height: 38px;
+                border-radius: 8px;
+                border-width: scope.has-focus && i == root.current ? 1px : 0px;
+                border-color: Theme.text;
+                background: o.checked ? Theme.paint : t.has-hover ? #ffffff10 : transparent;
+                t := TouchArea {
+                    clicked => {
+                        scope.focus();
+                        root.current = i;
+                        root.toggle(i);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        width: 18px;
+                        height: 18px;
+                        line: o.checked ? Icons.check : "";
+                        weight: 2.2;
+                        tint: Theme.on-paint;
+                    }
+                    Text {
+                        text: o.text;
+                        color: o.checked ? Theme.on-paint : Theme.text;
+                        font-size: Theme.font-small + 1px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
             }
         }
     }
@@ -210,77 +322,105 @@ export component PlanDialog inherits Frame {
 export component PickerDialog inherits Frame {
     w: min(720px, root.width - 40px);
     h: min(600px, root.height - 40px);
-    VerticalLayout {
-        padding: 18px;
-        spacing: 12px;
-        Text {
-            text: Picker.title;
-            font-size: Theme.font-large;
-            color: Theme.text;
-            wrap: word-wrap;
+    init => { list.focus-list(); }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { Picker.cancel(); return accept; }
+            reject
         }
-        Text {
-            text: Picker.detail;
-            font-size: Theme.font-small;
-            color: Theme.text-dim;
-            wrap: word-wrap;
-        }
-        Rectangle {
-            vertical-stretch: 1;
-            border-radius: 10px;
-            background: Theme.surface-2;
-            border-width: 1px;
-            border-color: Theme.border;
-            ScrollView {
-                // Drag to scroll, for touchscreens (winit gives touches as mouse events).
-                mouse-drag-pan-enabled: true;
-                x: 6px;
-                y: 6px;
-                width: parent.width - 12px;
-                height: parent.height - 12px;
-                viewport-height: Picker.options.length * 40px;
-                viewport-width: self.visible-width;
-                for o[i] in Picker.options: Rectangle {
-                    x: 0;
-                    y: i * 40px;
-                    width: parent.visible-width;
-                    height: 38px;
-                    border-radius: 8px;
-                    background: o.checked ? Theme.paint : t.has-hover ? #ffffff10 : transparent;
-                    t := TouchArea { clicked => { Picker.toggle(i); } }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        spacing: 10px;
-                        Icon {
-                            y: (parent.height - self.height) / 2;
-                            width: 18px;
-                            height: 18px;
-                            line: o.checked ? Icons.check : "";
-                            weight: 2.2;
-                            tint: Theme.on-paint;
-                        }
-                        Text {
-                            text: o.text;
-                            color: o.checked ? Theme.on-paint : Theme.text;
-                            font-size: Theme.font-small + 1px;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: Picker.title;
+                font-size: Theme.font-large;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            Text {
+                text: Picker.detail;
+                font-size: Theme.font-small;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            list := PickList {
+                options: Picker.options;
+                multi: Picker.multi;
+                toggle(i) => { Picker.toggle(i); }
+                accepted => { Picker.confirm(); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                BigButton {
+                    text: "Cancel";
+                    clicked => { Picker.cancel(); }
+                }
+                BigButton {
+                    text: Picker.multi ? "Use these" : "Use this";
+                    primary: true;
+                    clicked => { Picker.confirm(); }
                 }
             }
         }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: end;
-            BigButton {
-                text: "Cancel";
-                clicked => { Picker.cancel(); }
+    }
+}
+
+export component GroupDialog inherits Frame {
+    w: min(620px, root.width - 40px);
+    h: min(640px, root.height - 40px);
+    init => { name.focus-input(); }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { Groups.cancel(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: Groups.editing ? "Edit group" : "New group";
+                font-size: Theme.font-large;
+                color: Theme.text;
             }
-            BigButton {
-                text: Picker.multi ? "Use these" : "Use this";
-                primary: true;
-                clicked => { Picker.confirm(); }
+            name := TextField {
+                text <=> Groups.name;
+                placeholder: "Its name: Audio tools, a developer…";
+                accepted => { Groups.save(); }
+                escape => { Groups.cancel(); }
+                down => { list.focus-list(); }
+            }
+            Text {
+                text: Groups.error != "" ? Groups.error : "Tick the apps in it. An app is in one group at a time.";
+                color: Groups.error != "" ? Theme.danger.brighter(30%) : Theme.text-dim;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            list := PickList {
+                options: Groups.options;
+                multi: true;
+                toggle(i) => { Groups.toggle(i); }
+                accepted => { Groups.save(); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                if Groups.editing: BigButton {
+                    text: "Delete group";
+                    icon-line: Icons.trash-line;
+                    tip: "Its apps stay in the list, in no group";
+                    clicked => { Groups.disband(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                BigButton {
+                    text: "Cancel";
+                    clicked => { Groups.cancel(); }
+                }
+                BigButton {
+                    text: Groups.editing ? "Save" : "Create";
+                    icon-line: Icons.check;
+                    primary: true;
+                    clicked => { Groups.save(); }
+                }
             }
         }
     }

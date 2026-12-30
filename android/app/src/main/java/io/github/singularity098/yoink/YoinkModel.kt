@@ -3,6 +3,8 @@ package io.github.singularity098.yoink
 import android.app.Application
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -130,7 +132,15 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         private set
     var sortReversed by mutableStateOf(settings.sortReversed)
         private set
+    var groupBy by mutableStateOf(Grouping.of(settings.groupBy))
+        private set
+    /** The sections folded away, by [Section.key]. */
+    var collapsed by mutableStateOf(settings.collapsed)
+        private set
     var editor by mutableStateOf<Editor?>(null)
+        private set
+    /** The group being made or changed. */
+    var groupEdit by mutableStateOf<GroupEdit?>(null)
         private set
     /** The folder installed APKs are also saved to, by name; null: none. */
     var apkFolderName by mutableStateOf<String?>(null)
@@ -201,6 +211,63 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     fun changeSortReversed(v: Boolean) {
         sortReversed = v
         settings.sortReversed = v
+    }
+
+    // -------------------------------------------------------------- groups
+
+    /** The list in sections (none: it is not split). */
+    val sections: List<Section> get() = Groups.sections(sortedApps, groupBy)
+
+    val groups: List<String> get() = Groups.names(apps)
+
+    fun chooseGrouping(g: Grouping) {
+        groupBy = g
+        settings.groupBy = g.key
+        if (g == Grouping.Group && groups.isEmpty()) message = "You have no groups yet: make one with Groups → New group…"
+    }
+
+    /** Folds a section away, or opens it again. */
+    fun fold(key: String) = changeCollapsed(if (key in collapsed) collapsed - key else collapsed + key)
+
+    private fun changeCollapsed(keys: Set<String>) {
+        collapsed = keys
+        settings.collapsed = keys
+    }
+
+    /** Opens the group called [name] for changing (empty: a new one). */
+    fun openGroup(name: String = "") {
+        groupEdit = GroupEdit(name, apps.filter { name.isNotEmpty() && Groups.same(it.group, name) }.map { it.id }.toSet())
+    }
+
+    fun closeGroup() {
+        groupEdit = null
+    }
+
+    fun saveGroup(e: GroupEdit) {
+        val name = Groups.tidy(e.name)
+        val members = e.members.filter { app(it) != null }.toSet()
+        e.error = when {
+            name.isEmpty() -> "Give the group a name"
+            groups.any { Groups.same(it, name) && !Groups.same(it, e.old) } ->
+                "There is a group called $name already: edit that one, or pick another name"
+            members.isEmpty() -> "Tick at least one app: a group without any goes away"
+            else -> ""
+        }
+        if (e.error.isNotEmpty()) return
+        // Folded away under its old name: still so under the new one.
+        val old = Groups.key(Grouping.Group, e.old)
+        if (e.old.isNotEmpty() && old in collapsed) changeCollapsed(collapsed - old + Groups.key(Grouping.Group, name))
+        apps = Groups.set(apps, e.old, name, members)
+        library.save(apps)
+        chooseGrouping(Grouping.Group) // made to be seen
+        groupEdit = null
+    }
+
+    fun deleteGroup(e: GroupEdit) {
+        apps = Groups.set(apps, e.old, "", emptySet())
+        library.save(apps)
+        groupEdit = null
+        message = "The group ${e.old} is gone; its apps are still in the list"
     }
 
     // ----------------------------------------------------------- the phone
@@ -812,6 +879,7 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
             e.pattern = a.pattern
             e.keepPattern = true
             e.iconMode = a.icon
+            e.group = a.group
             lookUp(e)
         }
         editor = e
@@ -876,12 +944,36 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Fetches the image at the address typed, to be the app's icon. */
+    fun loadIconUrl(e: Editor) {
+        if (e.iconUrl.isBlank() || e.iconBusy) return
+        e.iconBusy = true
+        e.iconError = ""
+        val typed = e.iconUrl
+        viewModelScope.launch {
+            try {
+                val icon = withContext(Dispatchers.IO) { scaledIcon(IconUrl.fetch(typed)) }
+                if (icon != null) {
+                    e.customIcon = icon
+                    e.iconMode = AppEntry.ICON_CUSTOM
+                } else {
+                    e.iconError = "There is no image at that address that Android can show (a PNG, JPEG or WebP; not SVG)"
+                }
+            } catch (ex: Exception) {
+                e.iconError = ex.message ?: ex.toString()
+            } finally {
+                e.iconBusy = false
+            }
+        }
+    }
+
     fun saveEditor(e: Editor) {
         val info = e.info ?: return
         if (e.pattern.isBlank()) return
         // A plan applied while it was being edited.
         if (e.editingId != null && working(e.editingId)) return
         val existing = e.editingId?.let { app(it) }
+        val group = Groups.nameFor(apps.filter { it.id != e.editingId }, e.group)
         val entry = if (existing != null) {
             val changed = existing.channel != e.channel || existing.pattern != e.pattern.trim() ||
                 existing.owner != e.owner || existing.repo != e.repo
@@ -891,12 +983,13 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
                 innerPattern = if (changed) "" else existing.innerPattern,
                 repicked = existing.repicked || changed,
                 error = "",
+                group = group,
             )
         } else {
             AppEntry(
                 id = UUID.randomUUID().toString(), owner = e.owner, repo = e.repo,
                 name = info.name.ifEmpty { e.repo }, channel = e.channel, pattern = e.pattern.trim(),
-                icon = e.iconMode,
+                icon = e.iconMode, group = group,
             )
         }
         apps = if (existing != null) apps.map { if (it.id == entry.id) entry else it } else apps + entry
@@ -920,6 +1013,31 @@ class YoinkModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
+/** An image as a PNG of at most 256 pixels a side (null: not an image). */
+fun scaledIcon(bytes: ByteArray): ByteArray? {
+    // Its size first, so a huge one isn't unpacked whole.
+    val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+    if (size.outWidth <= 0 || size.outHeight <= 0) return null
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = 1
+        while (maxOf(size.outWidth, size.outHeight) / (inSampleSize * 2) >= 256) inSampleSize *= 2
+    }
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    val scale = minOf(1f, 256f / maxOf(bitmap.width, bitmap.height))
+    val scaled = if (scale < 1f) {
+        Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+    } else bitmap
+    return java.io.ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+}
+
+/** Making a group ([old] empty) or changing one: its name, and the apps ticked. */
+class GroupEdit(val old: String, members: Set<String>) {
+    var name by mutableStateOf(old)
+    var members by mutableStateOf(members)
+    var error by mutableStateOf("")
+}
+
 /** Adding or editing an app. */
 class Editor(val editingId: String?) {
     var repoText by mutableStateOf("")
@@ -941,6 +1059,12 @@ class Editor(val editingId: String?) {
     var customIcon by mutableStateOf<ByteArray?>(null)
     /** Fetch the repository's icon again when saving (From repo). */
     var refetchIcon by mutableStateOf(false)
+    /** The address of an image to use as the icon, as typed. */
+    var iconUrl by mutableStateOf("")
+    var iconBusy by mutableStateOf(false)
+    var iconError by mutableStateOf("")
+    /** [AppEntry.group], as typed. */
+    var group by mutableStateOf("")
     /** Editing: keep the saved pattern if the offer still matches it. */
     var keepPattern = false
     /** Counts what GitHub was asked: only the last answer shows. */

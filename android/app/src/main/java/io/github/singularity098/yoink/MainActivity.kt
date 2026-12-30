@@ -39,6 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.singularity098.yoink.ui.AppListScreen
 import io.github.singularity098.yoink.ui.EditorScreen
+import io.github.singularity098.yoink.ui.GroupScreen
 import io.github.singularity098.yoink.ui.LocalLook
 import io.github.singularity098.yoink.ui.OptionsScreen
 import io.github.singularity098.yoink.ui.Palette
@@ -78,8 +79,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val editor = model.editor
-                BackHandler(enabled = editor != null || options) {
-                    if (editor != null) model.closeEditor() else options = false
+                val group = model.groupEdit
+                BackHandler(enabled = editor != null || group != null || options) {
+                    if (editor != null) model.closeEditor() else if (group != null) model.closeGroup() else options = false
                 }
                 Scaffold(
                     containerColor = Palette.bg,
@@ -89,7 +91,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     floatingActionButton = {
-                        if (editor == null && !options && model.apps.isNotEmpty()) {
+                        if (editor == null && group == null && !options && model.apps.isNotEmpty()) {
                             FloatingActionButton(
                                 onClick = { model.openEditor(null) },
                                 containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -105,6 +107,7 @@ class MainActivity : ComponentActivity() {
                 ) { padding ->
                     when {
                         editor != null -> EditorScreen(model, editor, padding)
+                        group != null -> GroupScreen(model, group, padding)
                         options -> OptionsScreen(model, padding, onBack = { options = false })
                         else -> AppListScreen(
                             model, padding,

@@ -378,6 +378,24 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
             else -> " of $workflow on $branch"
         }
 
+        /** The words usual in an icon's name. */
+        private val ICON_WORDS = setOf(
+            "icon", "icons", "appicon", "logo", "logos", "mark", "logomark", "symbol", "app", "application", "main",
+            "default", "launcher", "desktop", "window", "color", "colour", "dark", "light", "black", "white", "full",
+            "square", "round", "rounded", "circle", "transparent", "small", "large", "big", "foreground", "scalable",
+            "project", "org", "com",
+        )
+
+        /** Whether a file is named by an application id that ends in the repository's name (`ai.storyteller.photocraft`). */
+        private fun appIdNames(stem: String, repo: String) = stem.count { it == '.' } >= 2 && stem.endsWith(".$repo")
+
+        /**
+         * Whether an image's name holds a word that is neither the repository's nor a usual one for an
+         * icon: another product's logo (`artcraft-mark`), or one for something else (`bookmark`).
+         */
+        private fun namesAnother(stem: String, repo: String) = !appIdNames(stem, repo) &&
+            stem.split(Regex("[^\\p{L}]+")).any { it.length >= 3 && it !in ICON_WORDS && it !in repo && repo !in it }
+
         /** How likely a repository file is to be the app's icon (null: not one). As src/forge/github.rs, PNGs only. */
         fun iconScore(path: String, repo: String): Int? {
             val lower = path.lowercase()
@@ -391,11 +409,12 @@ class GitHub(val owner: String, val repo: String, private val token: String?) {
             if (bad.any { it in lower }) return null
             var score = 20 + when {
                 stem == "$repo-icon" || stem == "${repo}_icon" -> 65
-                stem == repo -> 60
+                stem == repo || appIdNames(stem, repo) -> 60
                 listOf("icon", "logo", "mark", "symbol").any { it in stem } -> 40
                 repo in stem && repo.length >= 3 -> 25
                 else -> return null
             }
+            if (namesAnother(stem, repo)) score -= 25
             if ("icon" in lower && "hicolor" in lower) score += 5
             if (listOf("512", "256", "scalable").any { it in lower }) score += 8
             if ("16x16" in lower || "32x32" in lower || "small" in lower) score -= 20

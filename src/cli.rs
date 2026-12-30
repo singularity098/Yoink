@@ -36,13 +36,15 @@ Apps (APP is an app's id, its name or its repository, owner/name):
                                    download the updates (or what is not installed
                                    yet), show the plan, then apply it; --force
                                    reinstalls the current build
-  add OWNER/REPO [DEPLOYMENT OPTIONS] [--name NAME] [--icon FILE] [--again]
-                 [--install [--dry-run] [-y]]
+  add OWNER/REPO [DEPLOYMENT OPTIONS] [--name NAME] [--icon FILE|URL]
+                 [--group NAME] [--again] [--install [--dry-run] [-y]]
                                    add an app; without --pattern, Yoink picks the
                                    likeliest file, as the window does
   edit APP [--deployment ID | --new-deployment] [DEPLOYMENT OPTIONS]
-           [--name NAME] [--icon FILE] [--follow-repo-icon | --no-follow-repo-icon]
-                                   change an app, one of its deployments, or add one
+           [--name NAME] [--icon FILE|URL] [--follow-repo-icon | --no-follow-repo-icon]
+           [--group NAME]
+                                   change an app, one of its deployments, or add one;
+                                   --group puts it in a group (an empty NAME takes it out)
   remove APP [--deployment ID] [--keep-files] [--dry-run] [-y]
                                    delete what it installed and stop managing it;
                                    --keep-files only stops managing it
@@ -421,7 +423,8 @@ fn list(args: &[String]) -> Result<u8> {
         return Ok(0);
     }
     for app in &ctx.library.apps {
-        println!("{}  ({}, {})", app.name, app.id, app.source.label());
+        let group = if app.group.is_empty() { String::new() } else { format!("  [{}]", app.group) };
+        println!("{}  ({}, {}){group}", app.name, app.id, app.source.label());
         for d in &app.deployments {
             println!("  {}  {:<36} {}", d.id, d.label(), installed_text(d));
         }
@@ -454,6 +457,9 @@ fn print_app(app: &App) {
     println!("  repository     {}", app.source.web_url());
     if !app.description.is_empty() {
         println!("  description    {}", app.description);
+    }
+    if !app.group.is_empty() {
+        println!("  group          {}", app.group);
     }
     let icon = match app.icon_path() {
         Some(p) => format!(
@@ -1004,13 +1010,17 @@ fn choose_file(
     Ok(Some(f.name.clone()))
 }
 
+/// The image `--icon` names: a file, or a web address.
 fn read_icon(path: &str) -> Result<(Vec<u8>, &'static str)> {
+    if path.contains("://") {
+        return forge::fetch_icon(path).with_context(|| format!("fetching {path}"));
+    }
     let bytes = std::fs::read(path).with_context(|| format!("reading {path}"))?;
     let ext = forge::image_ext(&bytes).ok_or_else(|| anyhow!("{path} is not a PNG, JPEG or SVG image"))?;
     Ok((bytes, ext))
 }
 
-const ADD_VALUES: &[&str] = &["name", "icon"];
+const ADD_VALUES: &[&str] = &["name", "icon", "group"];
 const ADD_FLAGS: &[&str] = &["again", "install", "force"];
 
 fn add(args: &[String]) -> Result<u8> {
@@ -1080,6 +1090,7 @@ fn add(args: &[String]) -> Result<u8> {
         // Follow the repository's icon unless one is picked by hand.
         icon_auto: custom_icon.is_none(),
         description: info.description.clone(),
+        group: ctx.library.group_name(p.value("group").unwrap_or("")),
         deployments: vec![d],
     };
     let icon = match custom_icon {
@@ -1110,7 +1121,7 @@ fn add(args: &[String]) -> Result<u8> {
 }
 
 fn edit(args: &[String]) -> Result<u8> {
-    let values = [DEP_VALUES, &["name", "icon", "deployment"]].concat();
+    let values = [DEP_VALUES, &["name", "icon", "group", "deployment"]].concat();
     let flags = [DEP_FLAGS, &["new-deployment", "follow-repo-icon", "no-follow-repo-icon"]].concat();
     let p = parse(args, &values, &flags)?;
     let [sel] = p.pos.as_slice() else { bail!("edit needs one APP") };
@@ -1133,6 +1144,10 @@ fn edit(args: &[String]) -> Result<u8> {
             bail!("--name is empty");
         }
         app.name = n.to_string();
+        changed = true;
+    }
+    if let Some(g) = p.value("group") {
+        app.group = ctx.library.group_name(g);
         changed = true;
     }
     // Its file is written last, once the other options turned out right.
@@ -1515,6 +1530,7 @@ mod tests {
             icon_source: IconSource::None,
             icon_auto: false,
             description: String::new(),
+            group: String::new(),
             deployments: Vec::new(),
         };
         let lib = Library {

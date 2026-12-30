@@ -117,6 +117,56 @@ pub fn image_ext(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// An image's address as typed, ready to fetch: always HTTPS, and GitHub's
+/// page about a file (`/blob/`) becomes the file itself (`/raw/`). None: not
+/// a web address.
+pub fn icon_url(text: &str) -> Option<String> {
+    let text = text.trim();
+    let rest = match text.split_once("://") {
+        Some((scheme, rest)) if ["http", "https"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) => rest,
+        Some(_) => return None,
+        None => text,
+    };
+    let (host, path) = rest.split_once('/')?;
+    if !host.contains('.') || path.is_empty() || text.contains(char::is_whitespace) {
+        return None;
+    }
+    if ["github.com", "www.github.com"].iter().any(|h| host.eq_ignore_ascii_case(h)) {
+        let parts: Vec<&str> = path.splitn(4, '/').collect();
+        if let [owner, repo, "blob", file] = parts[..] {
+            let file = file.split(['?', '#']).next().unwrap_or(file);
+            return Some(format!("https://github.com/{owner}/{repo}/raw/{file}"));
+        }
+    }
+    Some(format!("https://{host}/{path}"))
+}
+
+/// Fetches the image at an address the user gave, with its type. No token is
+/// sent: it can be any site's.
+pub fn fetch_icon(text: &str) -> anyhow::Result<(Vec<u8>, &'static str)> {
+    const LIMIT: u64 = 4_000_000;
+    let url = icon_url(text).ok_or_else(|| anyhow::anyhow!("that is not a web address: paste an image's, starting with https://"))?;
+    let bytes = crate::http::get_bytes(&url, "image/*,*/*;q=0.8", &crate::http::Auth::default(), LIMIT + 1)
+        .map_err(|e| match crate::http::status_of(&e) {
+            // The message is worded for GitHub's API.
+            Some(code) => anyhow::anyhow!("the site answered {code} for that address"),
+            None => e,
+        })?;
+    if bytes.len() as u64 > LIMIT {
+        anyhow::bail!("that file is too large for an icon (over 4 MB)");
+    }
+    let ext = image_ext(&bytes)
+        // A page that shows a picture has one somewhere inside.
+        .filter(|e| *e != "svg" || !is_html(&bytes))
+        .ok_or_else(|| anyhow::anyhow!("there is no PNG, JPEG or SVG image at that address"))?;
+    Ok((bytes, ext))
+}
+
+fn is_html(bytes: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
+    head.contains("<!doctype html") || head.contains("<html")
+}
+
 /// The SHA-256 for `file_name` in a checksum file: `hash  name` lines
 /// (sha256sum's format, `*name` too), `SHA256 (name) = hash` ones (BSD's, or
 /// `sha256sum --tag`), or a lone hash.
@@ -187,6 +237,19 @@ mod tests {
         let bsd = format!("SHA256 (app.tar.gz) = {h}\n");
         assert_eq!(find_checksum(&bsd, "app.tar.gz"), Some(h));
         assert_eq!(find_checksum(&bsd, "other.zip"), None);
+    }
+
+    #[test]
+    fn icon_urls() {
+        let blob = "https://github.com/a/b/blob/main/x/icon.png";
+        assert_eq!(icon_url(blob).as_deref(), Some("https://github.com/a/b/raw/main/x/icon.png"));
+        assert_eq!(icon_url(&format!(" {blob}?raw=true ")).as_deref(), Some("https://github.com/a/b/raw/main/x/icon.png"));
+        assert_eq!(icon_url("http://x.org/i.svg?v=2").as_deref(), Some("https://x.org/i.svg?v=2"));
+        assert_eq!(icon_url("x.org/i.png").as_deref(), Some("https://x.org/i.png"));
+        for bad in ["", "icon", "file:///etc/x.png", "https://x.org", "x.org/a b.png", "/home/me/i.png"] {
+            assert_eq!(icon_url(bad), None, "{bad}");
+        }
+        assert!(is_html(b"<!DOCTYPE html><html><svg>") && !is_html(b"<svg xmlns="));
     }
 
     #[test]

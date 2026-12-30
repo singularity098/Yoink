@@ -57,6 +57,16 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("sort_reversed", false)
         set(v) = prefs.edit().putBoolean("sort_reversed", v).apply()
 
+    /** How the list is split into sections: one of [Grouping]'s keys. */
+    var groupBy: String
+        get() = prefs.getString("group_by", null) ?: Grouping.Group.key
+        set(v) = prefs.edit().putString("group_by", v).apply()
+
+    /** The sections folded away, by [Section.key]. */
+    var collapsed: Set<String>
+        get() = prefs.getStringSet("collapsed", null).orEmpty().toSet()
+        set(v) = prefs.edit().putStringSet("collapsed", v).apply()
+
     /** The folder (a document tree URI) installed APKs are copied to; null: none. */
     var apkFolder: String?
         get() = prefs.getString("apk_folder", null)

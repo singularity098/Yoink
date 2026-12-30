@@ -250,4 +250,53 @@ class CoreTest {
         assertTrue(GitHub.pngAspect(png)!! > 3.0)
         assertNull(GitHub.pngAspect("<svg>".toByteArray()))
     }
+
+    @Test
+    fun iconNamedByAppIdBeatsAnotherProductsLogo() {
+        // storytold/photocraft: its icon theme, and its maker's other logo.
+        fun score(p: String) = GitHub.iconScore(p, "photocraft")!!
+        val icon = score("assets/app-icon/hicolor/256x256/apps/ai.storyteller.photocraft.png")
+        for (other in listOf(
+            "docs/brand/artcraft-mark.png",
+            "assets/app-icon/photocraft-nightly.png",
+            "assets/app-icon/hicolor/32x32/apps/ai.storyteller.photocraft.png",
+        )) assertTrue(other, icon > score(other))
+    }
+
+    @Test
+    fun iconUrls() {
+        val blob = "https://github.com/a/b/blob/main/x/icon.png"
+        assertEquals("https://github.com/a/b/raw/main/x/icon.png", IconUrl.of(blob))
+        assertEquals("https://github.com/a/b/raw/main/x/icon.png", IconUrl.of(" $blob?raw=true "))
+        assertEquals("https://x.org/i.png?v=2", IconUrl.of("http://x.org/i.png?v=2"))
+        assertEquals("https://x.org/i.png", IconUrl.of("x.org/i.png"))
+        for (bad in listOf("", "icon", "file:///etc/x.png", "https://x.org", "x.org/a b.png", "/home/me/i.png")) {
+            assertNull(bad, IconUrl.of(bad))
+        }
+    }
+
+    @Test
+    fun groups() {
+        fun app(id: String, owner: String, group: String) =
+            AppEntry(id = id, owner = owner, repo = id, name = id, channel = Channel.Releases(false), pattern = "*", group = group)
+        var apps = listOf(app("a", "Zed", ""), app("b", "acme", "Audio tools"), app("c", "zed", "Art"), app("d", "acme", "Audio tools"))
+        assertEquals("Audio tools", AppEntry.fromJson(JSONObject(apps[1].toJson().toString())).group)
+        assertEquals(listOf("Art", "Audio tools"), Groups.names(apps))
+        assertEquals("Audio tools", Groups.nameFor(apps, "  AUDIO   tools "))
+        assertEquals("New", Groups.nameFor(apps, "New"))
+        // The order given is kept within each; those in no group come last.
+        fun shown(by: Grouping, l: List<AppEntry> = apps) = Groups.sections(l, by).map { s -> s.name to s.apps.map { it.id } }
+        assertEquals(
+            listOf("Art" to listOf("c"), "Audio tools" to listOf("d", "b"), "" to listOf("a")),
+            shown(Grouping.Group, apps.reversed()),
+        )
+        assertEquals(listOf("acme" to listOf("b", "d"), "Zed" to listOf("a", "c")), shown(Grouping.Developer))
+        assertTrue(shown(Grouping.None).isEmpty())
+        // Renamed, with one app out and another in.
+        apps = Groups.set(apps, "Audio tools", "Sound", setOf("b", "a"))
+        assertEquals(listOf("Sound", "Sound", "Art", ""), apps.map { it.group })
+        apps = Groups.set(Groups.set(apps, "sound", "", emptySet()), "Art", "", emptySet())
+        // No groups: the list is not split.
+        assertTrue(shown(Grouping.Group).isEmpty())
+    }
 }

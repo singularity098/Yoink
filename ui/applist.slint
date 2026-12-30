@@ -3,8 +3,9 @@
 import { Theme } from "theme.slint";
 import { BigButton, IconButton, MenuItem, Tip } from "widgets.slint";
 import { Icon, Icons, MoreIcons, Logo } from "icons.slint";
-import { AppRow, DepRow } from "types.slint";
+import { AppRow, DepRow, GroupRow } from "types.slint";
 import { ScrollView } from "scrollview.slint";
+import { Keys } from "keys.slint";
 
 export global Apps {
     in property <[AppRow]> rows;
@@ -37,6 +38,16 @@ export global Apps {
     in property <bool> sort-reversed;
     callback set-sort(int);
     callback set-sort-reversed(bool);
+    // The list's sections, in order: together they cover every row.
+    in property <[GroupRow]> groups;
+    // How it is split: an index into group-names.
+    in property <[string]> group-names;
+    in property <int> group-by;
+    callback set-group-by(int);
+    callback new-group();
+    callback edit-group(int);
+    // Folds a section away, or back.
+    callback fold(int);
 }
 
 // Picks the order of the list.
@@ -76,6 +87,48 @@ export component SortButton inherits Rectangle {
                     checkable: true;
                     checked: Apps.sort-reversed;
                     clicked => { Apps.set-sort-reversed(!Apps.sort-reversed); }
+                }
+            }
+        }
+    }
+}
+
+// Makes groups, and picks how the list is split into them.
+export component GroupsButton inherits Rectangle {
+    horizontal-stretch: 0;
+    min-width: button.min-width;
+    min-height: button.min-height;
+    button := BigButton {
+        width: parent.width;
+        height: parent.height;
+        text: "Groups";
+        tip: "Make a group of apps, or show the list by developer";
+        clicked => { menu.show(); }
+    }
+    menu := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: 220px;
+        Rectangle {
+            background: Theme.popup;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #000000a0;
+            VerticalLayout {
+                padding: 6px;
+                for name[i] in Apps.group-names: MenuItem {
+                    text: name;
+                    checkable: true;
+                    checked: i == Apps.group-by;
+                    clicked => { Apps.set-group-by(i); }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                MenuItem {
+                    text: "New group…";
+                    checkable: true;
+                    clicked => { Apps.new-group(); }
                 }
             }
         }
@@ -348,6 +401,59 @@ component AppCard inherits Rectangle {
     }
 }
 
+// The line above a section of the list: a click folds it away.
+component GroupHeader inherits Rectangle {
+    in property <GroupRow> group;
+    in property <int> index;
+    height: 36px;
+    border-radius: 8px;
+    background: touch.has-hover ? #ffffff0a : transparent;
+    touch := TouchArea { clicked => { Apps.fold(root.index); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 10px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            line: root.group.collapsed ? "M 9 5 L 16 12 L 9 19" : "M 5 9 L 12 16 L 19 9";
+            weight: 2;
+            tint: Theme.text-dim;
+        }
+        Text {
+            text: root.group.name != "" ? root.group.name : "Not in a group";
+            color: root.group.name != "" ? Theme.text : Theme.text-dim;
+            font-size: Theme.font;
+            font-weight: Theme.regular;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.group.len + (root.group.len == 1 ? " app" : " apps");
+            color: Theme.text-faint;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+        if root.group.updates > 0: VerticalLayout {
+            alignment: center;
+            StatusPill {
+                text: root.group.updates + (root.group.updates == 1 ? " update" : " updates");
+                tone: 2;
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.group.editable: IconButton {
+            y: (parent.height - self.height) / 2;
+            size: 32px;
+            icon-size: 16px;
+            icon: MoreIcons.edit-line;
+            tip: "Rename the group, or change what is in it";
+            clicked => { Apps.edit-group(root.index); }
+        }
+    }
+}
+
 export component AppList inherits Rectangle {
     // One column of cards, or two once the window is wide enough for both
     // to keep their versions, pills and buttons in one line. Set when the
@@ -356,6 +462,14 @@ export component AppList inherits Rectangle {
     property <int> cols: 1;
     init => { self.cols = self.width >= 1400px ? 2 : 1; }
     changed width => { self.cols = self.width >= 1400px ? 2 : 1; }
+    // Scrolls by an arrow key, Page Up or Down, Home or End. The list is only
+    // there once there are apps, so it watches for the key.
+    property <string> key;
+    property <int> key-serial;
+    public function scroll(key: string) {
+        self.key = key;
+        self.key-serial += 1;
+    }
     if Apps.rows.length == 0: VerticalLayout {
         alignment: center;
         spacing: 14px;
@@ -390,28 +504,37 @@ export component AppList inherits Rectangle {
         // The order runs left to right, then down.
         property <int> cols: root.cols;
         property <length> gap: 10px;
-        property <length> card-width: (self.visible-width - 6px - (self.cols - 1) * self.gap) / self.cols;
+        property <length> card-width: (self.visible-width - 14px - (self.cols - 1) * self.gap) / self.cols;
         // Drag to scroll, for touchscreens (winit gives touches as mouse events).
         mouse-drag-pan-enabled: true;
         viewport-height: col.preferred-height;
         viewport-width: self.visible-width;
+        property <int> key-serial: root.key-serial;
+        changed key-serial => {
+            self.viewport-y = Keys.scrolled(root.key, self.viewport-y, self.visible-height, self.viewport-height);
+        }
         col := VerticalLayout {
             width: parent.visible-width;
             spacing: list.gap;
-            padding-right: 6px;
+            // Clear of the scrollbar.
+            padding-right: 14px;
             padding-bottom: 20px;
-            for r in ceil(Apps.rows.length / list.cols): HorizontalLayout {
-                alignment: start;
+            for g[gi] in Apps.groups: VerticalLayout {
                 spacing: list.gap;
-                AppCard {
-                    width: list.card-width;
-                    app: Apps.rows[r * list.cols];
-                    index: r * list.cols;
-                }
-                if list.cols == 2 && r * 2 + 1 < Apps.rows.length: AppCard {
-                    width: list.card-width;
-                    app: Apps.rows[r * 2 + 1];
-                    index: r * 2 + 1;
+                if g.header: GroupHeader { group: g; index: gi; }
+                for r in g.collapsed ? 0 : ceil(g.len / list.cols): HorizontalLayout {
+                    alignment: start;
+                    spacing: list.gap;
+                    AppCard {
+                        width: list.card-width;
+                        app: Apps.rows[g.start + r * list.cols];
+                        index: g.start + r * list.cols;
+                    }
+                    if list.cols == 2 && r * 2 + 1 < g.len: AppCard {
+                        width: list.card-width;
+                        app: Apps.rows[g.start + r * 2 + 1];
+                        index: g.start + r * 2 + 1;
+                    }
                 }
             }
         }

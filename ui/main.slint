@@ -10,14 +10,15 @@ import { Theme, ThemeLook } from "theme.slint";
 import { BigButton, IconButton, Tips } from "widgets.slint";
 import { Icon, Icons, MoreIcons, IconArt, Logo } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
-import { AppRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt } from "types.slint";
-import { Apps, AppList, SortButton, StatusPill } from "applist.slint";
+import { AppRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt, GroupRow } from "types.slint";
+import { Apps, AppList, SortButton, GroupsButton, StatusPill } from "applist.slint";
 import { Prefs, OptionsPanel } from "options.slint";
 import { About, AboutDialog } from "about.slint";
 import { Editor, EditorDialog } from "editor.slint";
-import { PlanView, Picker, Confirm, PlanDialog, PickerDialog, ConfirmDialog } from "dialogs.slint";
+import { Keys } from "keys.slint";
+import { PlanView, Picker, Confirm, Groups, PlanDialog, PickerDialog, ConfirmDialog, GroupDialog } from "dialogs.slint";
 
-export { Theme, About, IconArt, Apps, Prefs, Editor, PlanView, Picker, Confirm, AppRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt }
+export { Theme, About, IconArt, Apps, Prefs, Editor, PlanView, Picker, Confirm, Groups, AppRow, GroupRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt }
 
 // The right edge: brings the options in on a tap (or a rest, if asked).
 component EdgeStrip inherits Rectangle {
@@ -140,6 +141,7 @@ component TopBar inherits Rectangle {
 component Toolbar inherits HorizontalLayout {
     spacing: 8px;
     if Apps.rows.length > 1: SortButton { }
+    if Apps.rows.length > 0: GroupsButton { }
     Rectangle { horizontal-stretch: 1; }
     // The whole list's status, so an update shows without scrolling (while
     // a plan is prepared or applied, the busy text below says what happens).
@@ -240,14 +242,19 @@ export component MainWindow inherits Window {
 
     changed right-pos => { Tips.hide(); }
     // A tip whose control went with a dialog would stay behind.
-    property <bool> any-dialog: Editor.shown || PlanView.shown || Picker.shown || Confirm.shown || About.shown;
-    changed any-dialog => { Tips.hide(); }
+    property <bool> any-dialog: Editor.shown || PlanView.shown || Picker.shown || Confirm.shown || Groups.shown || About.shown;
+    changed any-dialog => {
+        Tips.hide();
+        // The dialog that had the keyboard is gone.
+        if !self.any-dialog { keys.focus(); }
+    }
 
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(e) => {
             if e.text == Key.Escape {
                 if Picker.shown { Picker.cancel(); return accept; }
+                if Groups.shown { Groups.cancel(); return accept; }
                 if Confirm.shown { Confirm.cancel(); return accept; }
                 if PlanView.shown && !PlanView.applying { PlanView.cancel(); return accept; }
                 if Editor.shown { Editor.cancel(); return accept; }
@@ -256,6 +263,10 @@ export component MainWindow inherits Window {
             }
             // Not behind a dialog.
             if root.any-dialog { return reject; }
+            if Keys.scrolls(e.text) {
+                if root.right-pos > 0 { options.scroll(e.text); } else { list.scroll(e.text); }
+                return accept;
+            }
             if e.text == Key.F5 { Apps.check-all(); return accept; }
             if e.text == "," { root.open-options(); return accept; }
             if e.modifiers.control && (e.text == "n" || e.text == "N") { Apps.add(); return accept; }
@@ -273,7 +284,7 @@ export component MainWindow inherits Window {
             padding-right: 22px;
             spacing: 14px;
             Toolbar { }
-            AppList { vertical-stretch: 1; }
+            list := AppList { vertical-stretch: 1; }
         }
     }
 
@@ -296,7 +307,7 @@ export component MainWindow inherits Window {
         background: Colors.rgba(0, 0, 0, 0.55 * root.right-pos);
         TouchArea { clicked => { root.close-options(); } }
     }
-    OptionsPanel {
+    options := OptionsPanel {
         y: root.top-inset;
         width: root.right-width;
         height: root.height - root.top-inset;
@@ -337,6 +348,13 @@ export component MainWindow inherits Window {
         height: root.height;
     }
     if Confirm.shown: ConfirmDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+
+    if Groups.shown: GroupDialog {
         x: 0;
         y: 0;
         width: root.width;

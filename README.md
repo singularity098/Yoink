@@ -106,7 +106,8 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
 - **Icons**: Yoink looks in the repository for an icon (preferring a square
   one) and falls back to the owner's avatar. An AppImage's own icon
   replaces it at the first update. In the app's edit dialog, *Choose…* uses
-  an image of your own, *From repo* fetches the repository's icon again,
+  an image of your own, the box below it takes an image's address (a PNG,
+  JPEG or SVG; a GitHub page showing the file works too), *From repo* fetches the repository's icon again,
   and *Follow the repo* (on for newly added apps, off once you choose your
   own image) keeps it in step with the repository.
 - **The list** shows each app's kind, source and version, with a status
@@ -114,6 +115,16 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
   in progress. It takes two columns when the window is wide enough.
 - **Sort** the list by date added, name, last updated, updates first or
   repository, optionally reversed. Yoink remembers your choice.
+- **Groups** split the list into sections: *My groups* (yours, by type or
+  however you like), *Developer* (the repository's owner, with nothing to
+  set up) or *Not grouped*. *New group…* names one and ticks its apps; the
+  pencil on its line renames it, changes what is in it or deletes it (its
+  apps stay). An app's edit dialog has its group too. Each app is in one
+  group at most, and a group with no apps goes away. Click a section's line
+  to fold it away.
+- **Keyboard**: the arrow keys, Page Up, Page Down, Home and End scroll the
+  list and Options, and move through the files in the edit dialog and
+  the lists that ask you to choose. Where several can be ticked, Space ticks.
 - **Remove** an app: delete everything it put in place (you see the list
   first), or just stop managing it.
 - **Options** (the gear, or `,`) slide out from the right:
@@ -198,9 +209,10 @@ yoink list [--json]                     your apps and what each one installed
 yoink info APP [--json]                 everything about one app
 yoink check [APP...] [--json] [--exit-code]
 yoink update [APP...] [--force] [--dry-run] [-y]
-yoink add OWNER/REPO [DEPLOYMENT OPTIONS] [--name NAME] [--icon FILE] [--again] [--install] [-y]
+yoink add OWNER/REPO [DEPLOYMENT OPTIONS] [--name NAME] [--icon FILE|URL] [--group NAME]
+          [--again] [--install] [-y]
 yoink edit APP [--deployment ID | --new-deployment] [DEPLOYMENT OPTIONS] [--name NAME]
-           [--icon FILE] [--follow-repo-icon | --no-follow-repo-icon]
+           [--icon FILE|URL] [--group NAME] [--follow-repo-icon | --no-follow-repo-icon]
 yoink remove APP [--deployment ID] [--keep-files] [--dry-run] [-y]
 yoink options [KEY [VALUE]]
 yoink token [status | set | clear]
@@ -222,8 +234,8 @@ yoink --version | --help
   the likeliest file, as the window does. `--install` installs it straight
   away. A repository already in the list is refused unless you give
   `--again` (or add a deployment with `yoink edit APP --new-deployment`).
-- **`edit`** changes an app's name or icon (and whether it follows the
-  repository's icon), one of its deployments
+- **`edit`** changes an app's name, group (`--group ""` takes it out of its
+  group) or icon (and whether it follows the repository's icon), one of its deployments
   (`--deployment ID`, or the only one), or adds a deployment
   (`--new-deployment`).
 - **`remove`** shows what it will delete first. `--keep-files` only stops
@@ -336,7 +348,8 @@ themes, that deals only in APKs and installs them itself.
 - **Icons**: an app shows its own icon once installed, and until then the
   repository's (or the owner's avatar). In the app's edit screen, *Repository's*
   keeps the repository's icon even once installed, *Choose…* uses an image of your
-  own, and *From repo* fetches the repository's icon again. Unless you chose your
+  own, the box below takes an image's address (a PNG, JPEG or WebP: Android
+  can't draw SVG files), and *From repo* fetches the repository's icon again. Unless you chose your
   own, the repository's icon is fetched again now and then, so it follows the repo.
 - **Options**: the GitHub token (encrypted with a key in the Android
   Keystore; Options says whether GitHub takes it and warns, as on the desktop,
@@ -346,8 +359,11 @@ themes, that deals only in APKs and installs them itself.
 - **APK folder**: pick any folder (shared storage, an SD card, a synced or
   cloud folder) and Yoink also saves each APK it installs there, replacing
   that app's previous one. If saving fails, the install still goes ahead.
-- **Sort** the list (the button in the title bar) the same ways as on the
+- **Sort** the list (the button above it) the same ways as on the
   desktop, optionally reversed.
+- **Groups** work as on the desktop: by your own groups or by developer.
+  Tap a section's line to fold it away, and its pencil to change it.
+  The desktop's arrow keys for lists have no counterpart: lists scroll by touch.
 - **Yoink updating itself**: add `singularity098/Yoink` and pick
   `Yoink-<version>-android-universal.apk`, from Releases or Actions builds.
 

@@ -19,15 +19,15 @@ use crate::update;
 use crate::detect;
 use crate::forge::{self, Offer, Remote, RepoInfo};
 use crate::library::{
-    App as LibApp, Channel, Deployment, IconSource, Kind, Library, Source,
+    self, App as LibApp, Channel, Deployment, IconSource, Kind, Library, Section, Source, GROUPINGS,
 };
 use crate::pattern;
 use crate::ops::Step;
 use crate::plan::{self, human_size, Pick, PlanContext, Prep, Task};
 use crate::secret;
 use crate::{
-    About, Apps, AppRow, Cand, Confirm, DepRow, DirRow, EdDep, Editor, IconArt, MainWindow, PickOpt,
-    Picker, PlanRow, PlanView, Prefs, Theme,
+    About, Apps, AppRow, Cand, Confirm, DepRow, DirRow, EdDep, Editor, GroupRow, Groups, IconArt, MainWindow,
+    PickOpt, Picker, PlanRow, PlanView, Prefs, Theme,
 };
 
 thread_local! {
@@ -176,6 +176,14 @@ struct PickState {
     ready: Vec<Task>,
 }
 
+/// A group being made or changed.
+struct GroupEdit {
+    /// Its name before (empty: a new one).
+    old: String,
+    /// The apps offered, by id, and whether each is in it.
+    apps: Vec<(String, bool)>,
+}
+
 /// The orders the list can be sorted in: the setting's value, the label.
 const SORTS: &[(&str, &str)] = &[
     ("added", "Date added"),
@@ -198,6 +206,10 @@ pub struct App {
     rows: Rc<VecModel<AppRow>>,
     /// The library index of each row, in the order the list is sorted.
     order: Vec<usize>,
+    /// How that order is split (none: it is not), and as the window has it.
+    sections: Vec<Section>,
+    group_rows: Rc<VecModel<GroupRow>>,
+    group_edit: Option<GroupEdit>,
     icons: HashMap<String, (PathBuf, Image)>,
     editor: Option<EditorState>,
     pending: Option<Pending>,
@@ -321,6 +333,9 @@ pub fn run() -> anyhow::Result<()> {
         status: HashMap::new(),
         rows: Rc::new(VecModel::default()),
         order: Vec::new(),
+        sections: Vec::new(),
+        group_rows: Rc::new(VecModel::default()),
+        group_edit: None,
         icons: HashMap::new(),
         editor: None,
         pending: None,
@@ -432,6 +447,19 @@ fn connect(ui: &MainWindow) {
         a.sync_sort();
         a.refresh_rows();
     });
+    on!(apps, on_set_group_by, |a, i: i32| a.set_group_by(i));
+    on!(apps, on_fold, |a, i: i32| a.fold(i as usize));
+    on!(apps, on_new_group, |a| a.open_group(None));
+    on!(apps, on_edit_group, |a, i: i32| {
+        if let Some(name) = a.sections.get(i as usize).map(|s| s.name.clone()) {
+            a.open_group(Some(name));
+        }
+    });
+    let g = ui.global::<Groups>();
+    on!(g, on_toggle, |a, i: i32| a.group_toggle(i as usize));
+    on!(g, on_save, |a| a.group_save());
+    on!(g, on_disband, |a| a.group_disband());
+    on!(g, on_cancel, |a| a.close_group());
     on!(apps, on_open_page, |a, i: i32| {
         if let Some(app) = a.library.apps.get(a.lib_index(i)) {
             open_url(&app.source.web_url());
@@ -497,6 +525,7 @@ fn connect(ui: &MainWindow) {
     });
     on!(e, on_choose_icon, |a| a.editor_choose_icon());
     on!(e, on_repo_icon, |a| a.editor_repo_icon());
+    on!(e, on_url_icon, |a| a.editor_url_icon());
     on!(e, on_save, |a| a.editor_save());
     on!(e, on_cancel, |a| a.close_editor());
 
@@ -691,6 +720,10 @@ impl App {
         ui.global::<Apps>().set_sort_names(ModelRc::new(VecModel::from(
             SORTS.iter().map(|s| SharedString::from(s.1)).collect::<Vec<_>>(),
         )));
+        ui.global::<Apps>().set_groups(ModelRc::from(self.group_rows.clone()));
+        ui.global::<Apps>().set_group_names(ModelRc::new(VecModel::from(
+            GROUPINGS.iter().map(|g| SharedString::from(g.1)).collect::<Vec<_>>(),
+        )));
         self.sync_sort();
         // The synced settings may name another desktop entries folder than
         // this computer's Plasma script adds.
@@ -807,7 +840,13 @@ impl App {
         })
     }
 
-    /// The library indexes in the order the list shows them.
+    /// The library indexes in the order the list shows them, and how that is
+    /// split into groups.
+    fn grouped_order(&self) -> (Vec<usize>, Vec<Section>) {
+        self.library.sections(&self.settings.group_by, &self.sorted_order())
+    }
+
+    /// The library indexes in the order picked, before grouping.
     fn sorted_order(&self) -> Vec<usize> {
         use std::cmp::Ordering as O;
         let apps = &self.library.apps;
@@ -860,6 +899,8 @@ impl App {
         let i = SORTS.iter().position(|s| s.0 == self.settings.sort).unwrap_or(0);
         apps.set_sort(i as i32);
         apps.set_sort_reversed(self.settings.sort_reversed);
+        let i = GROUPINGS.iter().position(|g| g.0 == self.settings.group_by).unwrap_or(0);
+        apps.set_group_by(i as i32);
     }
 
     fn set_sort(&mut self, i: i32) {
@@ -870,8 +911,178 @@ impl App {
         self.refresh_rows();
     }
 
+    // -------------------------------------------------------------- groups
+
+    fn set_group_by(&mut self, i: i32) {
+        let Some(g) = GROUPINGS.get(i as usize) else { return };
+        self.settings.group_by = g.0.to_string();
+        self.save_settings();
+        self.sync_sort();
+        self.refresh_rows();
+        if g.0 == "group" && self.library.groups().is_empty() {
+            self.toast("You have no groups yet: make one with Groups → New group…", false);
+        }
+    }
+
+    fn fold(&mut self, i: usize) {
+        let Some(key) = self.sections.get(i).map(|s| s.key.clone()) else { return };
+        let folded = &mut self.settings.collapsed;
+        match folded.iter().position(|k| *k == key) {
+            Some(at) => {
+                folded.remove(at);
+            }
+            None => folded.push(key),
+        }
+        self.save_settings();
+        self.sync_groups();
+    }
+
+    /// The sections into the window: only what changed, as replacing a section
+    /// makes its cards anew.
+    fn sync_groups(&self) {
+        let rows: Vec<GroupRow> = if self.sections.is_empty() {
+            // One without a name line, holding everything.
+            vec![GroupRow { len: self.order.len() as i32, ..Default::default() }]
+        } else {
+            self.sections
+                .iter()
+                .map(|s| GroupRow {
+                    name: s.name.clone().into(),
+                    header: true,
+                    editable: self.settings.group_by == "group" && !s.name.is_empty(),
+                    start: s.start as i32,
+                    len: s.len as i32,
+                    updates: self.order[s.start..s.start + s.len]
+                        .iter()
+                        .map(|&i| &self.library.apps[i])
+                        .filter(|a| a.deployments.iter().any(|d| self.dep_row(a, d).tone == 2))
+                        .count() as i32,
+                    collapsed: self.settings.collapsed.contains(&s.key),
+                })
+                .collect()
+        };
+        if self.group_rows.row_count() != rows.len() {
+            self.group_rows.set_vec(rows);
+            return;
+        }
+        for (i, row) in rows.into_iter().enumerate() {
+            if self.group_rows.row_data(i).as_ref() != Some(&row) {
+                self.group_rows.set_row_data(i, row);
+            }
+        }
+    }
+
+    /// Opens the dialog on a group (None: to make one).
+    fn open_group(&mut self, name: Option<String>) {
+        if self.waiting {
+            self.occupied();
+            return;
+        }
+        let old = name.unwrap_or_default();
+        let mut apps: Vec<&LibApp> = self.library.apps.iter().collect();
+        apps.sort_by_key(|a| a.name.to_lowercase());
+        let apps = apps
+            .into_iter()
+            .map(|a| (a.id.clone(), !old.is_empty() && library::same_name(&a.group, &old)))
+            .collect();
+        let ui = self.ui();
+        let g = ui.global::<Groups>();
+        g.set_editing(!old.is_empty());
+        g.set_name(old.clone().into());
+        g.set_error("".into());
+        self.group_edit = Some(GroupEdit { old, apps });
+        self.sync_group_edit();
+        g.set_shown(true);
+    }
+
+    fn sync_group_edit(&self) {
+        let Some(edit) = &self.group_edit else { return };
+        let options: Vec<PickOpt> = edit
+            .apps
+            .iter()
+            .filter_map(|(id, checked)| self.library.app(id).map(|a| (a, *checked)))
+            .map(|(a, checked)| {
+                let elsewhere = !a.group.is_empty() && !library::same_name(&a.group, &edit.old);
+                PickOpt {
+                    text: if elsewhere {
+                        format!("{}  ({}, now in {})", a.name, a.source.label(), a.group)
+                    } else {
+                        format!("{}  ({})", a.name, a.source.label())
+                    }
+                    .into(),
+                    checked,
+                }
+            })
+            .collect();
+        self.ui().global::<Groups>().set_options(ModelRc::new(VecModel::from(options)));
+    }
+
+    fn group_toggle(&mut self, i: usize) {
+        if let Some((_, checked)) = self.group_edit.as_mut().and_then(|e| e.apps.get_mut(i)) {
+            *checked = !*checked;
+            self.sync_group_edit();
+        }
+    }
+
+    fn group_save(&mut self) {
+        let Some(edit) = &self.group_edit else { return };
+        let ui = self.ui();
+        let g = ui.global::<Groups>();
+        let typed = g.get_name().split_whitespace().collect::<Vec<_>>().join(" ");
+        let taken = self
+            .library
+            .groups()
+            .into_iter()
+            .any(|x| library::same_name(&x, &typed) && !library::same_name(&x, &edit.old));
+        let members: Vec<String> = edit.apps.iter().filter(|a| a.1).map(|a| a.0.clone()).collect();
+        let error = if typed.is_empty() {
+            "Give the group a name".to_string()
+        } else if taken {
+            format!("There is a group called {typed} already: edit that one, or pick another name")
+        } else if members.is_empty() {
+            "Tick at least one app: a group without any goes away".to_string()
+        } else {
+            String::new()
+        };
+        if !error.is_empty() {
+            g.set_error(error.into());
+            return;
+        }
+        let old = edit.old.clone();
+        // Folded away under its old name: still so under the new one.
+        let key = |name: &str| format!("group:{}", name.to_lowercase());
+        for k in self.settings.collapsed.iter_mut().filter(|k| !old.is_empty() && **k == key(&old)) {
+            *k = key(&typed);
+        }
+        self.library.set_group(&old, &typed, &members);
+        // Made to be seen.
+        self.settings.group_by = "group".into();
+        self.group_changed();
+    }
+
+    fn group_disband(&mut self) {
+        let Some(edit) = &self.group_edit else { return };
+        let old = edit.old.clone();
+        self.library.set_group(&old, "", &[]);
+        self.group_changed();
+        self.toast(&format!("The group {old} is gone; its apps are still in the list"), false);
+    }
+
+    fn group_changed(&mut self) {
+        self.close_group();
+        self.save_settings();
+        self.save_library();
+        self.sync_sort();
+        self.refresh_rows();
+    }
+
+    fn close_group(&mut self) {
+        self.group_edit = None;
+        self.ui().global::<Groups>().set_shown(false);
+    }
+
     fn refresh_rows(&mut self) {
-        self.order = self.sorted_order();
+        (self.order, self.sections) = self.grouped_order();
         let rows: Vec<AppRow> = self.order.clone().into_iter().map(|i| self.app_row(i)).collect();
         self.rows.set_vec(rows);
         self.refresh_summary();
@@ -884,7 +1095,7 @@ impl App {
         };
         // A change that moves the app (its update came, a check found
         // one) redraws the list in the new order.
-        if self.sorted_order() != self.order {
+        if self.grouped_order() != (self.order.clone(), self.sections.clone()) {
             self.refresh_rows();
             return;
         }
@@ -920,6 +1131,7 @@ impl App {
         let n = self.updatable_targets().len();
         let apps = ui.global::<Apps>();
         apps.set_updates(n as i32);
+        self.sync_groups();
         apps.set_checking(self.checking > 0);
         apps.set_busy(self.busy.is_some() || self.waiting);
         let count = self.library.apps.len();
@@ -1849,6 +2061,7 @@ impl App {
                     // Follow the repository's icon unless one is picked by hand.
                     icon_auto: true,
                     description: String::new(),
+                    group: String::new(),
                     deployments: Vec::new(),
                 },
                 false,
@@ -1863,6 +2076,10 @@ impl App {
         e.set_name(state.app.name.clone().into());
         e.set_icon_auto(state.app.icon_auto);
         e.set_icon_loading(false);
+        e.set_icon_url("".into());
+        e.set_group(state.app.group.clone().into());
+        let groups: Vec<SharedString> = self.library.groups().into_iter().map(Into::into).collect();
+        e.set_groups(ModelRc::new(VecModel::from(groups)));
         e.set_workflows(ModelRc::default());
         e.set_default_branch("".into());
         self.editor = Some(state);
@@ -2182,6 +2399,7 @@ impl App {
         let e = ui.global::<Editor>();
         let Some(ed) = &mut self.editor else { return };
         ed.app.name = e.get_name().trim().to_string();
+        ed.app.group = self.library.group_name(&e.get_group());
         let Some(d) = ed.app.deployments.get_mut(ed.selected) else { return };
         d.channel = if e.get_channel() == 1 {
             let w = e.get_workflow();
@@ -2373,6 +2591,42 @@ impl App {
                 e.set_icon_auto(false);
                 e.set_icon_loading(false);
                 a.editor_show_icon();
+            });
+        });
+    }
+
+    /// Fetches the image at the address typed and makes it the app's own icon.
+    fn editor_url_icon(&mut self) {
+        let ui = self.ui();
+        let e = ui.global::<Editor>();
+        let url = e.get_icon_url().trim().to_string();
+        let Some(ed) = &mut self.editor else { return };
+        if url.is_empty() {
+            return;
+        }
+        ed.icon_serial += 1;
+        let asked = (ed.id, ed.icon_serial);
+        e.set_icon_loading(true);
+        std::thread::spawn(move || {
+            let icon = forge::fetch_icon(&url).map_err(|e| short(&e));
+            post(move |a| {
+                let ui = a.ui();
+                let e = ui.global::<Editor>();
+                let Some(ed) = &mut a.editor else { return };
+                if (ed.id, ed.icon_serial) != asked {
+                    return;
+                }
+                e.set_icon_loading(false);
+                match icon {
+                    Ok((bytes, ext)) => {
+                        ed.icon = Some((bytes, ext.to_string(), IconSource::Custom));
+                        // Never replaced, as one picked from a file.
+                        e.set_icon_auto(false);
+                        e.set_icon_url("".into());
+                        a.editor_show_icon();
+                    }
+                    Err(err) => a.toast(&format!("Could not fetch the icon: {err}"), true),
+                }
             });
         });
     }
