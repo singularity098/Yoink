@@ -127,7 +127,7 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
   the lists that ask you to choose. Where several can be ticked, Space ticks.
 - **Remove** an app: delete everything it put in place (you see the list
   first), or just stop managing it.
-- **Options** (the gear, or `,`) slide out from the right:
+- **Options** (the gear, or `,`; either again to close) slide out from the right:
   - **GitHub**: your token.
   - **Folders**: where each kind of package goes, a folder per app for the
     kept archives, and the KDE Plasma option described below.

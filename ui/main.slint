@@ -1,7 +1,8 @@
 // Yoink's main window.
 //
 // A slim title bar on top, a toolbar (add, check, update all), the list of
-// apps; the options slide out from the right (the gear, or the right edge).
+// apps; the options slide out from the right (the gear, or the right edge);
+// the gear closes them again.
 // Adding or editing an app, the plan, the picker and the remove question
 // are dialogs over everything.
 import "../assets/fonts/Jost-Light.ttf";
@@ -76,7 +77,7 @@ component TopBar inherits Rectangle {
     callback toggle-maximize;
     callback minimize;
     callback close-window;
-    callback open-options;
+    callback toggle-options;
     background: Theme.title-bar;
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
     TouchArea {
@@ -121,7 +122,7 @@ component TopBar inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.gear-line; weight: 1.6; tip: "Options (,)"; clicked => { root.open-options(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.gear-line; weight: 1.6; tip: "Options (,)"; clicked => { root.toggle-options(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.minimize-line; tip: "Minimise"; clicked => { root.minimize(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.maximized ? Icons.restore-line : Icons.maximize-line; weight: 1.6; tip: root.maximized ? "Restore" : "Maximise"; clicked => { root.toggle-maximize(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.close; hot: corner.has-hover; held: corner.pressed; tip: "Quit"; clicked => { root.close-window(); } }
@@ -238,6 +239,9 @@ export component MainWindow inherits Window {
 
     public function open-options() { root.right-pos = 1; }
     public function close-options() { root.right-pos = 0; keys.focus(); }
+    public function toggle-options() {
+        if root.right-pos > 0 { root.close-options(); } else { root.open-options(); }
+    }
     public function focus-main() { keys.focus(); }
 
     changed right-pos => { Tips.hide(); }
@@ -268,7 +272,7 @@ export component MainWindow inherits Window {
                 return accept;
             }
             if e.text == Key.F5 { Apps.check-all(); return accept; }
-            if e.text == "," { root.open-options(); return accept; }
+            if e.text == "," { root.toggle-options(); return accept; }
             if e.modifiers.control && (e.text == "n" || e.text == "N") { Apps.add(); return accept; }
             reject
         }
@@ -297,7 +301,7 @@ export component MainWindow inherits Window {
         toggle-maximize => { root.toggle-maximize(); }
         minimize => { root.minimize-window(); }
         close-window => { root.close-window(); }
-        open-options => { root.open-options(); }
+        toggle-options => { root.toggle-options(); }
     }
 
     // ----------------------------------------------------------- options
