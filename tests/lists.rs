@@ -7,7 +7,7 @@ use std::time::Duration;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, SharedString, VecModel};
-use yoink::{AppRow, Apps, Cand, Editor, GroupRow, Groups, MainWindow, PickOpt, Picker};
+use yoink::{AppRow, Apps, Cand, DepRow, EdDep, Editor, Extras, GroupRow, Groups, MainWindow, PickOpt, Picker};
 
 const W: u32 = 1100;
 const H: u32 = 760;
@@ -319,4 +319,78 @@ fn groups_show_and_fold() {
     s.shot("group-dialog");
     assert_eq!(toggled.get(), 0);
     assert_eq!(s.ui.global::<Apps>().get_groups().row_count(), 3);
+}
+
+#[test]
+fn additional_downloads_are_an_icon_on_the_card() {
+    let s = Screen::new();
+    let a = s.ui.global::<Apps>();
+    let dep = |file: &str, status: &str, tone| DepRow {
+        label: "APK · Releases".into(),
+        file: file.into(),
+        installed: "v1.0".into(),
+        latest: if tone == 2 { "v1.1" } else { "v1.0" }.into(),
+        status: status.into(),
+        tone,
+        progress: -1.0,
+        ..Default::default()
+    };
+    let main = ModelRc::new(VecModel::from(vec![DepRow { label: "AppImage · Releases".into(), ..dep("a", "up to date", 1) }]));
+    let app = |name: &str, extras, tone| AppRow {
+        name: name.into(),
+        repo: "someone/thing".into(),
+        letter: "A".into(),
+        deps: main.clone(),
+        extras,
+        extras_tone: tone,
+        extras_tip: format!("Also downloads {extras} more files").into(),
+        ..Default::default()
+    };
+    a.set_rows(ModelRc::new(VecModel::from(vec![app("Plain", 0, 0), app("Same", 1, 0), app("Same", 3, 2), app("Same", 1, 4)])));
+    a.set_groups(ModelRc::new(VecModel::from(vec![GroupRow { len: 4, ..Default::default() }])));
+    let shown = Rc::new(RefCell::new(Vec::new()));
+    a.on_show_extras({
+        let shown = shown.clone();
+        move |i| shown.borrow_mut().push(i)
+    });
+    s.wait(50);
+    s.shot("extras-cards");
+    // Along the name's line of the first two cards: only the second has it.
+    for y in [146.0, 235.0] {
+        for x in (100..260).step_by(20) {
+            s.click(x as f32, y);
+        }
+    }
+    let shown = shown.borrow().clone();
+    assert!(!shown.is_empty() && shown.iter().all(|&i| i == 1), "{shown:?}");
+
+    let x = s.ui.global::<Extras>();
+    x.set_name("Same".into());
+    let error = "GitHub answered 404: there is no such release here, or it can't be seen without a token";
+    x.set_rows(ModelRc::new(VecModel::from(vec![
+        dep("Thing-*-android.apk", "up to date", 1),
+        DepRow { note: "a newer build (run 12) is in progress".into(), note_stands_out: true, ..dep("wear-*.apk", "update · 12 MB", 2) },
+        dep("Thing-*-a-very-long-file-name-that-goes-on-and-on-universal-release.apk", error, 4),
+    ])));
+    x.set_shown(true);
+    s.wait(50);
+    s.shot("extras-dialog");
+    let closed = Rc::new(Cell::new(false));
+    x.on_close({
+        let closed = closed.clone();
+        move || closed.set(true)
+    });
+    s.key(Key::Escape);
+    assert!(closed.get());
+    x.set_shown(false);
+
+    let _ = editor(&s, 4);
+    let e = s.ui.global::<Editor>();
+    let row = |detail: &str, extra| EdDep { label: "APK · Releases".into(), detail: detail.into(), extra };
+    e.set_deps(ModelRc::new(VecModel::from(vec![row("Thing-*.AppImage", false), row("Thing-*.apk", true)])));
+    e.set_selected(1);
+    e.set_can_extra(true);
+    e.set_extra(true);
+    s.wait(50);
+    s.shot("extras-editor");
 }

@@ -3,6 +3,8 @@
 // A deployment of an app: one file it fetches and where it goes.
 export struct DepRow {
     label: string,
+    // The file it fetches (a pattern, until it is checked).
+    file: string,
     installed: string,
     latest: string,
     status: string,
@@ -23,7 +25,13 @@ export struct AppRow {
     icon: image,
     has-icon: bool,
     letter: string,
+    // Its lines: all but the additional downloads, unless one is being worked on.
     deps: [DepRow],
+    // How many additional downloads it has, what the icon for them says, and
+    // its tone: 0 nothing new, 2 one is new, 4 one failed.
+    extras: int,
+    extras-tip: string,
+    extras-tone: int,
     busy: bool,
     // Something to update (or install).
     updatable: bool,
@@ -72,6 +80,8 @@ export struct Cand {
 export struct EdDep {
     label: string,
     detail: string,
+    // An additional download.
+    extra: bool,
 }
 
 export struct PickOpt {

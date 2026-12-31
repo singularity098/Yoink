@@ -3,7 +3,9 @@
 import { Theme } from "theme.slint";
 import { BigButton, IconButton, TextField } from "widgets.slint";
 import { Icon, Icons, MoreIcons } from "icons.slint";
-import { PlanRow, PickOpt } from "types.slint";
+import { PlanRow, PickOpt, DepRow } from "types.slint";
+import { Apps, StatusPill } from "applist.slint";
+import { Tip } from "tooltip.slint";
 import { ScrollView } from "scrollview.slint";
 import { Keys } from "keys.slint";
 
@@ -55,6 +57,20 @@ export global Groups {
     // The group goes; its apps stay.
     callback disband();
     callback cancel();
+}
+
+// An app's additional downloads: how each stands, and what can be done with it.
+export global Extras {
+    in-out property <bool> shown;
+    // The app's name.
+    in property <string> name;
+    in property <[DepRow]> rows;
+    callback add();
+    // Downloads it, or its current build again.
+    callback fetch(int);
+    callback edit(int);
+    callback remove(int);
+    callback close();
 }
 
 component Frame inherits Rectangle {
@@ -420,6 +436,142 @@ export component GroupDialog inherits Frame {
                     icon-line: Icons.check;
                     primary: true;
                     clicked => { Groups.save(); }
+                }
+            }
+        }
+    }
+}
+
+component ExtraRow inherits Rectangle {
+    in property <DepRow> dep;
+    in property <int> index;
+    border-radius: 10px;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.dep.file;
+                color: Theme.text;
+                font-size: Theme.font-small + 1px;
+                overflow: elide;
+            }
+            Text {
+                text: root.dep.label
+                    + (root.dep.installed != "" ? " · " + root.dep.installed : "")
+                    + (root.dep.latest != "" && root.dep.latest != root.dep.installed ? " → " + root.dep.latest : "");
+                color: Theme.text-dim;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+            if root.dep.note != "": Text {
+                text: root.dep.note;
+                color: root.dep.note-stands-out ? Theme.warn : Theme.text-faint;
+                font-size: Theme.font-small - 1px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            StatusPill {
+                max-width: 220px;
+                text: root.dep.status;
+                tone: root.dep.tone;
+                // An error is longer than the pill.
+                Tip { text: root.dep.status; hover: hover.has-hover; pressed: false; }
+                hover := TouchArea { enabled: root.dep.tone == 4; }
+            }
+        }
+        HorizontalLayout {
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                size: 36px;
+                icon-size: 18px;
+                icon: root.dep.tone == 1 ? MoreIcons.force-line : MoreIcons.download-line;
+                enabled: !Apps.busy;
+                tip: root.dep.tone == 1 ? "Download it again" : "Download it (you see the full list first)";
+                clicked => { Extras.fetch(root.index); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                size: 36px;
+                icon-size: 18px;
+                icon: MoreIcons.edit-line;
+                enabled: !Apps.busy;
+                tip: "Edit…";
+                clicked => { Extras.edit(root.index); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                size: 36px;
+                icon-size: 18px;
+                icon: Icons.trash-line;
+                enabled: !Apps.busy;
+                tip: "Remove…";
+                clicked => { Extras.remove(root.index); }
+            }
+        }
+    }
+}
+
+export component ExtrasDialog inherits Frame {
+    property <length> row-height: 76px;
+    w: min(720px, root.width - 40px);
+    h: min(136px + Extras.rows.length * (root.row-height + 8px), root.height - 40px);
+    init => { scope.focus(); }
+    scope := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { Extras.close(); return accept; }
+            if Keys.scrolls(e.text) {
+                view.viewport-y = Keys.scrolled(e.text, view.viewport-y, view.visible-height, view.viewport-height);
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: Extras.name + " also downloads";
+                font-size: Theme.font-large;
+                color: Theme.text;
+                overflow: elide;
+            }
+            view := ScrollView {
+                // Drag to scroll, for touchscreens (winit gives touches as mouse events).
+                mouse-drag-pan-enabled: true;
+                vertical-stretch: 1;
+                viewport-height: Extras.rows.length * (root.row-height + 8px) - 8px;
+                viewport-width: self.visible-width;
+                for d[i] in Extras.rows: ExtraRow {
+                    x: 0;
+                    y: i * (root.row-height + 8px);
+                    // Clear of the scrollbar.
+                    width: view.visible-width - (view.viewport-height > view.visible-height ? 14px : 0px);
+                    height: root.row-height;
+                    dep: d;
+                    index: i;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                BigButton {
+                    text: "Add a download…";
+                    icon-line: MoreIcons.plus-line;
+                    enabled: !Apps.busy;
+                    clicked => { Extras.add(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                BigButton {
+                    text: "Close";
+                    clicked => { Extras.close(); }
                 }
             }
         }

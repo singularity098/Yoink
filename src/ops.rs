@@ -224,6 +224,17 @@ pub fn auto_pick(offer: &Offer, taken: &[String]) -> Option<usize> {
     Some(free[best].0)
 }
 
+/// The same for an additional download: an APK if a free one is on offer,
+/// as that is what goes along with a desktop app.
+pub fn auto_pick_extra(offer: &Offer, taken: &[String]) -> Option<usize> {
+    let free = |name: &str| !taken.iter().any(|p| !p.is_empty() && pattern::glob_match(p, name));
+    offer
+        .files
+        .iter()
+        .position(|f| detect::guess_kind(&f.name) == Kind::Apk && free(&f.name))
+        .or_else(|| auto_pick(offer, taken))
+}
+
 /// Points a deployment at a file (its pattern), taking the kind the file
 /// looks like. The choices made inside the previous file go.
 pub fn set_file(dep: &mut Deployment, pattern: String, kind: Kind) {

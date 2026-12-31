@@ -218,6 +218,10 @@ pub struct Deployment {
     /// Write a .desktop file (AppImages and binaries).
     #[serde(default)]
     pub desktop: bool,
+    /// An additional download: shown as an icon by the app's name, not as a
+    /// line of its card (see `App::is_extra`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra: bool,
     #[serde(default)]
     pub installed: Option<Installed>,
 }
@@ -234,6 +238,7 @@ impl Deployment {
             formats: Formats::default(),
             install_name: String::new(),
             desktop: kind.has_desktop_entry(),
+            extra: false,
             installed: None,
         }
     }
@@ -298,6 +303,22 @@ impl App {
 
     pub fn icon_path(&self) -> Option<PathBuf> {
         self.icon.as_ref().map(|f| icons_dir().join(f))
+    }
+
+    /// Whether `d` is an additional download. A card always has a line: when
+    /// every deployment is marked as one, the first counts as the app.
+    pub fn is_extra(&self, d: &Deployment) -> bool {
+        d.extra && (self.deployments.iter().any(|x| !x.extra) || self.deployments.first().is_some_and(|f| f.id != d.id))
+    }
+
+    /// Unmarks the additional download that counts as the app, once its
+    /// other deployments are gone.
+    pub fn settle_extras(&mut self) {
+        if self.deployments.iter().all(|d| d.extra) {
+            if let Some(d) = self.deployments.first_mut() {
+                d.extra = false;
+            }
+        }
     }
 
     pub fn next_deployment_id(&self) -> String {
@@ -579,5 +600,35 @@ mod tests {
         let back: Library = serde_json::from_str(&text).unwrap();
         assert_eq!(lib, back);
         assert!(back.owner_of(std::path::Path::new("/a")).is_some());
+    }
+
+    #[test]
+    fn additional_downloads() {
+        let dep = |id: &str, extra| Deployment {
+            extra,
+            ..Deployment::new(id.into(), Channel::Releases { prerelease: false }, Kind::Apk, "*.apk".into())
+        };
+        let mut app = App {
+            id: "x".into(),
+            name: "X".into(),
+            source: Source::parse("a/b").unwrap(),
+            icon: None,
+            icon_source: IconSource::None,
+            icon_auto: false,
+            description: String::new(),
+            group: String::new(),
+            deployments: vec![dep("1", true), dep("2", false), dep("3", true)],
+        };
+        let extras = |a: &App| a.deployments.iter().filter(|d| a.is_extra(d)).map(|d| d.id.clone()).collect::<Vec<_>>();
+        assert_eq!(extras(&app), ["1", "3"]);
+        // The app's own deployment gone: the first takes its place.
+        app.deployments.remove(1);
+        assert_eq!(extras(&app), ["3"]);
+        app.settle_extras();
+        assert!(!app.deployments[0].extra && app.deployments[1].extra);
+        // A library from before there were any, and one without any.
+        let text = serde_json::to_string(&app.deployments[0]).unwrap();
+        assert!(!text.contains("extra"));
+        assert_eq!(serde_json::from_str::<Deployment>(&text).unwrap(), app.deployments[0]);
     }
 }

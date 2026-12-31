@@ -45,6 +45,11 @@ export global Editor {
     in-out property <string> pattern;
     in-out property <int> kind; // 0 AppImage, 1 Binary, 2 Plugin, 3 APK
     in-out property <bool> desktop;
+    // An additional download, and whether it can be one (the app has
+    // another deployment to show).
+    in-out property <bool> extra;
+    in property <bool> can-extra;
+    callback set-extra(bool);
     in-out property <string> install-name;
     in-out property <bool> vst2;
     in-out property <bool> vst3;
@@ -56,6 +61,7 @@ export global Editor {
     callback fetch();
     callback select-dep(int);
     callback add-dep();
+    callback add-extra();
     callback remove-dep(int);
     // The channel, pre-release, workflow or branch changed: list its files.
     callback load-offer();
@@ -282,9 +288,25 @@ export component EditorDialog inherits Rectangle {
                     spacing: 16px;
 
                     // ------------------------------------------ deployments
-                    ScrollView {
+                    side-view := ScrollView {
                         // Drag to scroll, for touchscreens (winit gives touches as mouse events).
                         mouse-drag-pan-enabled: true;
+                        // The deployment picked shows: one just added, say.
+                        property <length> dep-y: deps-label.y + deps-label.height + 8px + Editor.selected * 62px;
+                        function reveal() {
+                            if Editor.selected > 0 {
+                                side-view.viewport-y = Keys.reveal(self.dep-y, 62px, side-view.viewport-y, side-view.visible-height);
+                            }
+                        }
+                        changed dep-y => { self.reveal(); }
+                        // Once laid out, when it opens on another than the first
+                        // (measured while it is made, the layout would need itself).
+                        property <bool> opening: true;
+                        Timer {
+                            interval: 30ms;
+                            running: side-view.opening;
+                            triggered => { side-view.opening = false; side-view.reveal(); }
+                        }
                         width: 264px;
                         horizontal-stretch: 0;
                         viewport-height: side.preferred-height;
@@ -358,7 +380,7 @@ export component EditorDialog inherits Rectangle {
                                 }
                             }
                             Rectangle { height: 4px; }
-                            Label { text: "DEPLOYMENTS"; }
+                            deps-label := Label { text: "DEPLOYMENTS"; }
                             for d[i] in Editor.deps: Rectangle {
                                 height: 54px;
                                 border-radius: 10px;
@@ -370,6 +392,13 @@ export component EditorDialog inherits Rectangle {
                                     padding-left: 10px;
                                     padding-right: 4px;
                                     spacing: 4px;
+                                    if d.extra: Icon {
+                                        y: (parent.height - self.height) / 2;
+                                        width: 18px;
+                                        height: 18px;
+                                        line: MoreIcons.download-line;
+                                        tint: Theme.text-dim;
+                                    }
                                     VerticalLayout {
                                         alignment: center;
                                         horizontal-stretch: 1;
@@ -403,6 +432,15 @@ export component EditorDialog inherits Rectangle {
                                     icon-line: MoreIcons.plus-line;
                                     tip: "Another file from the same repository: a plugin and a standalone build, an APK beside the desktop app…";
                                     clicked => { Editor.add-dep(); }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                BigButton {
+                                    text: "Add a download";
+                                    icon-line: MoreIcons.download-line;
+                                    tip: "Another file updated along with the app, shown as an icon by its name instead of a line on its card";
+                                    clicked => { Editor.add-extra(); }
                                 }
                             }
                         }
@@ -586,6 +624,14 @@ export component EditorDialog inherits Rectangle {
                                     color: Theme.text-faint;
                                     font-size: Theme.font-small;
                                     wrap: word-wrap;
+                                }
+                                if Editor.can-extra: SettingRow {
+                                    label: "Additional download";
+                                    detail: "Show it as an icon by the app's name, not as a line on its card";
+                                    Toggle {
+                                        checked: Editor.extra;
+                                        toggled(v) => { Editor.set-extra(v); }
+                                    }
                                 }
                                 if Editor.kind == 0 || Editor.kind == 1: SettingRow {
                                     label: "Desktop entry";

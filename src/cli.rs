@@ -63,6 +63,8 @@ Deployment options:
   --formats LIST                   plugin formats to install: vst2,vst3,lv2,clap
   --install-name NAME              the executable's name in the bin folder
   --desktop | --no-desktop         write a desktop entry (AppImages, binaries)
+  --additional | --no-additional   an additional download: an icon by the app's name
+                                   in the window, not a line on its card
 
 Options and token:
   options [KEY [VALUE]]            show the options, one of them, or set one
@@ -162,7 +164,7 @@ const DEP_VALUES: &[&str] = &[
     "formats",
     "install-name",
 ];
-const DEP_FLAGS: &[&str] = &["desktop", "no-desktop"];
+const DEP_FLAGS: &[&str] = &["desktop", "no-desktop", "additional", "no-additional"];
 
 /// Splits arguments into positional ones, flags and options with values
 /// (`--name value` or `--name=value`). `-y` and `-q` are `--yes` and
@@ -426,7 +428,8 @@ fn list(args: &[String]) -> Result<u8> {
         let group = if app.group.is_empty() { String::new() } else { format!("  [{}]", app.group) };
         println!("{}  ({}, {}){group}", app.name, app.id, app.source.label());
         for d in &app.deployments {
-            println!("  {}  {:<36} {}", d.id, d.label(), installed_text(d));
+            let extra = if app.is_extra(d) { "  (additional)" } else { "" };
+            println!("  {}  {:<36} {}{extra}", d.id, d.label(), installed_text(d));
         }
     }
     Ok(0)
@@ -505,6 +508,9 @@ fn print_dep(d: &Deployment) {
     }
     if d.kind.has_desktop_entry() {
         println!("  desktop entry  {}", yes_no(d.desktop));
+    }
+    if d.extra {
+        println!("  additional     yes");
     }
     println!("  installed      {}", installed_text(d));
     if let Some(i) = &d.installed {
@@ -967,6 +973,12 @@ fn dep_options(p: &Parsed, d: &mut Deployment) -> Result<()> {
     if p.flag("no-desktop") {
         d.desktop = false;
     }
+    if p.flag("additional") && p.flag("no-additional") {
+        bail!("--additional or --no-additional, not both");
+    }
+    if p.flag("additional") || p.flag("no-additional") {
+        d.extra = p.flag("additional");
+    }
     if d.desktop && !d.kind.has_desktop_entry() {
         d.desktop = false;
     }
@@ -994,7 +1006,8 @@ fn choose_file(
         return Ok(now.map(|f| f.name.clone()));
     }
     let offer = offer.ok_or_else(|| anyhow!("could not see what {} offers: give the file with --pattern", d.channel.label()))?;
-    let Some(i) = ops::auto_pick(offer, taken) else {
+    let pick = if p.flag("additional") { ops::auto_pick_extra } else { ops::auto_pick };
+    let Some(i) = pick(offer, taken) else {
         if offer.files.is_empty() {
             bail!("{} offers no files yet", d.channel.label());
         }
@@ -1029,6 +1042,9 @@ fn add(args: &[String]) -> Result<u8> {
     let p = parse(args, &values, &flags)?;
     let [repo] = p.pos.as_slice() else { bail!("add needs one OWNER/REPO") };
     let source = Source::parse(repo).ok_or_else(|| anyhow!("{repo} is not a GitHub repository: type owner/name or its URL"))?;
+    if p.flag("additional") {
+        bail!("an app's first deployment can't be an additional download: add the app, then yoink edit APP --new-deployment --additional");
+    }
     let custom_icon = p.value("icon").map(read_icon).transpose()?;
     let lock = CliLock::take()?;
     let mut ctx = Ctx::load_locked(&lock);
@@ -1207,6 +1223,9 @@ fn edit(args: &[String]) -> Result<u8> {
         shown_dep = Some(dep_id);
         changed = true;
     }
+    if p.flag("additional") && app.deployments.iter().all(|d| d.extra) {
+        bail!("one deployment of {} has to be the app itself, not an additional download", app.name);
+    }
     if !changed {
         bail!("nothing to change (see yoink --help for edit's options)");
     }
@@ -1252,6 +1271,7 @@ fn remove(args: &[String]) -> Result<u8> {
         Some(d) => {
             if let Some(a) = library.app_mut(&id) {
                 a.deployments.retain(|x| x.id != *d);
+                a.settle_extras();
             }
         }
         None => ops::drop_app(library, &id),

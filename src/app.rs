@@ -26,7 +26,7 @@ use crate::ops::Step;
 use crate::plan::{self, human_size, Pick, PlanContext, Prep, Task};
 use crate::secret;
 use crate::{
-    About, Apps, AppRow, Cand, Confirm, DepRow, DirRow, EdDep, Editor, GroupRow, Groups, IconArt, MainWindow,
+    About, Apps, AppRow, Cand, Confirm, DepRow, DirRow, EdDep, Editor, Extras, GroupRow, Groups, IconArt, MainWindow,
     PickOpt, Picker, PlanRow, PlanView, Prefs, Theme,
 };
 
@@ -161,10 +161,17 @@ struct Applying {
     results: Arc<Mutex<Option<Applied>>>,
 }
 
+/// An app to take off the list, or one deployment of it.
+#[derive(Clone)]
+struct Removal {
+    app: String,
+    dep: Option<String>,
+}
+
 struct Pending {
     tasks: Vec<Task>,
-    /// Removing these apps whole once applied.
-    remove_app: Option<String>,
+    /// Taking this off the list once applied.
+    remove: Option<Removal>,
 }
 
 struct PickState {
@@ -214,7 +221,9 @@ pub struct App {
     editor: Option<EditorState>,
     pending: Option<Pending>,
     picking: Option<PickState>,
-    confirm: Option<String>,
+    confirm: Option<Removal>,
+    /// The app whose additional downloads are listed.
+    extras_of: Option<String>,
     busy: Option<Arc<AtomicBool>>,
     applying: Option<Applying>,
     /// A `yoink` command is changing the library: nothing here may until it
@@ -341,6 +350,7 @@ pub fn run() -> anyhow::Result<()> {
         pending: None,
         picking: None,
         confirm: None,
+        extras_of: None,
         busy: None,
         applying: None,
         waiting: command,
@@ -439,7 +449,22 @@ fn connect(ui: &MainWindow) {
         }
     });
     on!(apps, on_edit, |a, i: i32| a.open_editor(Some(a.lib_index(i))));
-    on!(apps, on_remove, |a, i: i32| a.ask_remove(a.lib_index(i)));
+    on!(apps, on_remove, |a, i: i32| a.ask_remove(a.lib_index(i), None));
+    on!(apps, on_add_extra, |a, i: i32| a.add_extra(a.lib_index(i)));
+    on!(apps, on_show_extras, |a, i: i32| {
+        a.extras_of = a.library.apps.get(a.lib_index(i)).map(|x| x.id.clone());
+        a.sync_extras();
+    });
+    let x = ui.global::<Extras>();
+    on!(x, on_add, |a| {
+        if let Some(i) = a.close_extras() {
+            a.add_extra(i);
+        }
+    });
+    on!(x, on_fetch, |a, i: i32| a.fetch_extra(i as usize));
+    on!(x, on_edit, |a, i: i32| a.edit_extra(i as usize));
+    on!(x, on_remove, |a, i: i32| a.remove_extra(i as usize));
+    on!(x, on_close, |a| a.close_extras());
     on!(apps, on_set_sort, |a, i: i32| a.set_sort(i));
     on!(apps, on_set_sort_reversed, |a, v: bool| {
         a.settings.sort_reversed = v;
@@ -508,7 +533,9 @@ fn connect(ui: &MainWindow) {
     let e = ui.global::<Editor>();
     on!(e, on_fetch, |a| a.editor_fetch());
     on!(e, on_select_dep, |a, i: i32| a.editor_select(i as usize));
-    on!(e, on_add_dep, |a| a.editor_add_dep());
+    on!(e, on_add_dep, |a| a.editor_add_dep(false));
+    on!(e, on_add_extra, |a| a.editor_add_dep(true));
+    on!(e, on_set_extra, |a, v: bool| a.editor_set_extra(v));
     on!(e, on_remove_dep, |a, i: i32| a.editor_remove_dep(i as usize));
     on!(e, on_load_offer, |a| a.editor_load_offer());
     on!(e, on_pick_cand, |a, i: i32| a.editor_pick(i as usize));
@@ -763,6 +790,8 @@ impl App {
             .unwrap_or_default();
         let installed = d.installed.as_ref().map(|i| i.version.clone()).unwrap_or_default();
         let latest = st.remote.as_ref().map(|r| r.version.clone()).unwrap_or_default();
+        // An APK is only saved here: an additional one is a download.
+        let missing = if app.is_extra(d) && d.kind == Kind::Apk { "not downloaded" } else { "not installed" };
         let (tone, status) = if let Some(w) = &st.working {
             (3, w.clone())
         } else if st.checking {
@@ -771,12 +800,12 @@ impl App {
             (4, e.clone())
         } else if let Some(r) = &st.remote {
             match &d.installed {
-                None => (5, format!("not installed · {}", human_size(r.size))),
+                None => (5, format!("{missing} · {}", human_size(r.size))),
                 Some(i) if i.key == r.key => (1, "up to date".into()),
                 Some(_) => (2, format!("update · {}", human_size(r.size))),
             }
         } else if d.installed.is_none() {
-            (5, "not installed".into())
+            (5, missing.into())
         } else {
             (0, String::new())
         };
@@ -789,6 +818,12 @@ impl App {
         }
         DepRow {
             label: d.label().into(),
+            file: match &st.remote {
+                _ if !d.inner.is_empty() => &d.inner,
+                Some(r) => &r.file_name,
+                None => &d.pattern,
+            }
+            .into(),
             installed: installed.into(),
             latest: latest.into(),
             status: status.into(),
@@ -801,7 +836,33 @@ impl App {
 
     fn app_row(&mut self, i: usize) -> AppRow {
         let app = self.library.apps[i].clone();
-        let deps: Vec<DepRow> = app.deployments.iter().map(|d| self.dep_row(&app, d)).collect();
+        // An additional download has a line only while it is worked on, for
+        // its progress; the icon by the name stands for it otherwise.
+        let (mut deps, mut extras) = (Vec::new(), Vec::new());
+        for d in &app.deployments {
+            let row = self.dep_row(&app, d);
+            if app.is_extra(d) {
+                extras.push(row.clone());
+                if row.tone != 3 {
+                    continue;
+                }
+            }
+            deps.push(row);
+        }
+        let failed = extras.iter().any(|r| r.tone == 4);
+        let fresh = extras.iter().any(|r| r.tone == 2 || (r.tone == 5 && !r.latest.is_empty()));
+        let extras_tip = format!(
+            "Also downloads {} more file{}{}",
+            extras.len(),
+            if extras.len() == 1 { "" } else { "s" },
+            if failed {
+                ": one failed"
+            } else if fresh {
+                ": one is new"
+            } else {
+                ""
+            }
+        );
         let busy = deps.iter().any(|d| d.tone == 3);
         // The same rule as Update all: something newer upstream, or not
         // installed yet (an error since does not hide it, so it can be
@@ -822,6 +883,15 @@ impl App {
                 .unwrap_or_default()
                 .into(),
             deps: ModelRc::new(VecModel::from(deps)),
+            extras: extras.len() as i32,
+            extras_tip: extras_tip.into(),
+            extras_tone: if failed {
+                4
+            } else if fresh {
+                2
+            } else {
+                0
+            },
             busy,
             updatable,
         }
@@ -1085,6 +1155,7 @@ impl App {
         (self.order, self.sections) = self.grouped_order();
         let rows: Vec<AppRow> = self.order.clone().into_iter().map(|i| self.app_row(i)).collect();
         self.rows.set_vec(rows);
+        self.sync_extras();
         self.refresh_summary();
         self.sync_self();
     }
@@ -1104,7 +1175,75 @@ impl App {
             Some(r) if r < self.rows.row_count() => self.rows.set_row_data(r, row),
             _ => self.refresh_rows(),
         }
+        if self.extras_of.as_deref() == Some(id) {
+            self.sync_extras();
+        }
         self.refresh_summary();
+    }
+
+    // ------------------------------------------------ additional downloads
+
+    /// The additional downloads into their dialog, which closes when the app
+    /// has none (any more).
+    fn sync_extras(&mut self) {
+        let Some(id) = &self.extras_of else { return };
+        let app = self.library.app(id);
+        let rows: Vec<DepRow> = app
+            .iter()
+            .flat_map(|a| a.deployments.iter().filter(|d| a.is_extra(d)).map(|d| self.dep_row(a, d)))
+            .collect();
+        if rows.is_empty() {
+            self.close_extras();
+            return;
+        }
+        let ui = self.ui();
+        let x = ui.global::<Extras>();
+        x.set_name(app.map(|a| a.name.clone()).unwrap_or_default().into());
+        x.set_rows(ModelRc::new(VecModel::from(rows)));
+        x.set_shown(true);
+    }
+
+    /// Closes the dialog; the library index of the app it was about.
+    fn close_extras(&mut self) -> Option<usize> {
+        self.ui().global::<Extras>().set_shown(false);
+        let id = self.extras_of.take()?;
+        self.library.apps.iter().position(|a| a.id == id)
+    }
+
+    /// Closes the dialog to do something with the row `i` of it: the app's
+    /// library index and the deployment.
+    fn take_extra(&mut self, i: usize) -> Option<(usize, Deployment)> {
+        let index = self.close_extras()?;
+        let app = &self.library.apps[index];
+        let dep = app.deployments.iter().filter(|d| app.is_extra(d)).nth(i)?.clone();
+        Some((index, dep))
+    }
+
+    fn add_extra(&mut self, index: usize) {
+        if self.open_editor(Some(index)) {
+            self.editor_add_dep(true);
+        }
+    }
+
+    /// Downloads it: its new build, or the current one again.
+    fn fetch_extra(&mut self, i: usize) {
+        let Some((index, dep)) = self.take_extra(i) else { return };
+        let app = &self.library.apps[index];
+        let again = self.dep_row(app, &dep).tone == 1;
+        self.prepare(vec![(app.id.clone(), dep.id)], again);
+    }
+
+    fn edit_extra(&mut self, i: usize) {
+        let Some((index, dep)) = self.take_extra(i) else { return };
+        if self.open_editor(Some(index)) {
+            let at = self.library.apps[index].deployments.iter().position(|d| d.id == dep.id);
+            self.editor_select(at.unwrap_or(0));
+        }
+    }
+
+    fn remove_extra(&mut self, i: usize) {
+        let Some((index, dep)) = self.take_extra(i) else { return };
+        self.ask_remove(index, Some(dep.id));
     }
 
     fn updatable_targets(&self) -> Vec<(String, String)> {
@@ -1502,7 +1641,8 @@ impl App {
         };
         let all = self.updatable_targets();
         let targets: Vec<(String, String)> = if force {
-            app.deployments.iter().map(|d| (app.id.clone(), d.id.clone())).collect()
+            // The additional downloads have a Download again of their own.
+            app.deployments.iter().filter(|d| !app.is_extra(d)).map(|d| (app.id.clone(), d.id.clone())).collect()
         } else {
             let mine: Vec<_> = all.into_iter().filter(|(a, _)| *a == app.id).collect();
             if mine.is_empty() {
@@ -1682,7 +1822,7 @@ impl App {
         }
         self.show_plan(Pending {
             tasks: ready,
-            remove_app: None,
+            remove: None,
         });
     }
 
@@ -1713,7 +1853,7 @@ impl App {
                 }
             }
         }
-        let removal = pending.remove_app.is_some() || pending.tasks.iter().all(|t| t.removal);
+        let removal = pending.remove.is_some() || pending.tasks.iter().all(|t| t.removal);
         let mut parts = Vec::new();
         if downloads > 0 {
             parts.push(format!(
@@ -1737,7 +1877,9 @@ impl App {
             if removal { "remove" } else { "apply" }
         );
         pv.set_title(
-            if removal {
+            if let Some(what) = &pending.remove {
+                format!("Remove {}", self.removal_name(what))
+            } else if removal {
                 format!("Remove {}", pending.tasks.first().map(|t| t.app_name.as_str()).unwrap_or(""))
             } else if pending.tasks.len() == 1 {
                 format!("Update {}", pending.tasks[0].app_name)
@@ -1750,7 +1892,7 @@ impl App {
         pv.set_rows(ModelRc::new(VecModel::from(rows)));
         pv.set_danger(removal);
         pv.set_apply_text(if removal { "Remove" } else { "Apply" }.into());
-        pv.set_can_apply(!(removal && deletes == 0 && pending.remove_app.is_none()));
+        pv.set_can_apply(!(removal && deletes == 0 && pending.remove.is_none()));
         pv.set_applying(false);
         pv.set_shown(true);
         self.pending = Some(pending);
@@ -1858,10 +2000,10 @@ impl App {
             }
         }
         let mut removed = None;
-        if let Some(id) = pending.and_then(|p| p.remove_app) {
+        if let Some(what) = pending.and_then(|p| p.remove) {
             if errors.is_empty() {
-                removed = self.library.app(&id).map(|a| a.name.clone());
-                self.drop_app(&id);
+                removed = Some(self.removal_name(&what));
+                self.drop_removed(&what);
             }
         }
         self.save_library();
@@ -1960,14 +2102,15 @@ impl App {
         if !s.ready.is_empty() {
             self.show_plan(Pending {
                 tasks: s.ready,
-                remove_app: None,
+                remove: None,
             });
         }
     }
 
     // ------------------------------------------------------------ removing
 
-    fn ask_remove(&mut self, i: usize) {
+    /// Asks about removing an app, or one additional download of it.
+    fn ask_remove(&mut self, i: usize, dep: Option<String>) {
         if self.occupied() {
             return;
         }
@@ -1975,12 +2118,20 @@ impl App {
         let files: usize = app
             .deployments
             .iter()
+            .filter(|d| dep.as_ref().is_none_or(|id| d.id == *id))
             .filter_map(|d| d.installed.as_ref())
             .map(|inst| inst.files.len())
             .sum();
         let ui = self.ui();
         let c = ui.global::<Confirm>();
-        c.set_title(format!("Remove {}?", app.name).into());
+        c.set_title(
+            if dep.is_some() {
+                format!("Remove {}'s additional download?", app.name)
+            } else {
+                format!("Remove {}?", app.name)
+            }
+            .into(),
+        );
         c.set_text(
             if files > 0 {
                 format!(
@@ -1994,20 +2145,20 @@ impl App {
         );
         c.set_has_files(files > 0);
         c.set_shown(true);
-        self.confirm = Some(app.id.clone());
+        self.confirm = Some(Removal { app: app.id.clone(), dep });
     }
 
     fn remove_files(&mut self) {
         if self.occupied() {
             return;
         }
-        let Some(id) = self.confirm.take() else { return };
+        let Some(what) = self.confirm.take() else { return };
         self.ui().global::<Confirm>().set_shown(false);
-        let Some(app) = self.library.app(&id) else { return };
-        let task = plan::removal(&self.library, app, None);
+        let Some(app) = self.library.app(&what.app) else { return };
+        let task = plan::removal(&self.library, app, what.dep.as_deref());
         self.show_plan(Pending {
             tasks: vec![task],
-            remove_app: Some(id),
+            remove: Some(what),
         });
     }
 
@@ -2015,13 +2166,31 @@ impl App {
         if self.occupied() {
             return;
         }
-        let Some(id) = self.confirm.take() else { return };
+        let Some(what) = self.confirm.take() else { return };
         self.ui().global::<Confirm>().set_shown(false);
-        let name = self.library.app(&id).map(|a| a.name.clone()).unwrap_or_default();
-        self.drop_app(&id);
+        let name = self.removal_name(&what);
+        self.drop_removed(&what);
         self.save_library();
         self.refresh_rows();
         self.toast(&format!("{name} is no longer managed; its files stay"), false);
+    }
+
+    fn removal_name(&self, what: &Removal) -> String {
+        let name = self.library.app(&what.app).map(|a| a.name.clone()).unwrap_or_default();
+        if what.dep.is_some() {
+            format!("{name}'s additional download")
+        } else {
+            name
+        }
+    }
+
+    fn drop_removed(&mut self, what: &Removal) {
+        let Some(dep) = &what.dep else { return self.drop_app(&what.app) };
+        if let Some(app) = self.library.app_mut(&what.app) {
+            app.deployments.retain(|d| d.id != *dep);
+            app.settle_extras();
+        }
+        self.status.remove(&(what.app.clone(), dep.clone()));
     }
 
     fn drop_app(&mut self, id: &str) {
@@ -2033,14 +2202,15 @@ impl App {
 
     // -------------------------------------------------------------- editor
 
-    fn open_editor(&mut self, index: Option<usize>) {
+    /// Opens the editor, unless something is under way: says whether it did.
+    fn open_editor(&mut self, index: Option<usize>) -> bool {
         if self.waiting {
             self.occupied();
-            return;
+            return false;
         }
         if self.busy.is_some() && index.is_some() {
             self.toast("Wait for the current work to finish before editing", false);
-            return;
+            return false;
         }
         let ui = self.ui();
         let e = ui.global::<Editor>();
@@ -2091,6 +2261,7 @@ impl App {
             // Workflows, default branch, offers.
             self.editor_fetch();
         }
+        true
     }
 
     fn close_editor(&mut self) {
@@ -2293,6 +2464,7 @@ impl App {
             .map(|d| EdDep {
                 label: d.label().into(),
                 detail: if d.pattern.is_empty() { "no file picked".to_string() } else { d.pattern.clone() }.into(),
+                extra: ed.app.is_extra(d),
             })
             .collect();
         let ui = self.ui();
@@ -2332,6 +2504,8 @@ impl App {
         e.set_pattern(d.pattern.clone().into());
         e.set_kind(d.kind.index() as i32);
         e.set_desktop(d.desktop);
+        e.set_extra(d.extra);
+        e.set_can_extra(ed.app.deployments.iter().any(|x| x.id != d.id && !x.extra));
         e.set_install_name(d.install_name.clone().into());
         e.set_vst2(d.formats.vst2);
         e.set_vst3(d.formats.vst3);
@@ -2415,6 +2589,7 @@ impl App {
         d.pattern = e.get_pattern().trim().to_string();
         d.kind = Kind::ALL[(e.get_kind().max(0) as usize).min(3)];
         d.desktop = e.get_desktop();
+        d.extra = e.get_extra();
         d.install_name = e.get_install_name().trim().to_string();
         d.formats.vst2 = e.get_vst2();
         d.formats.vst3 = e.get_vst3();
@@ -2476,7 +2651,8 @@ impl App {
             .filter(|(i, _)| *i != ed.selected)
             .map(|(_, d)| d.pattern.clone())
             .collect();
-        let Some(i) = crate::ops::auto_pick(o, &taken) else { return };
+        let pick = if d.extra { crate::ops::auto_pick_extra } else { crate::ops::auto_pick };
+        let Some(i) = pick(o, &taken) else { return };
         self.editor_pick_inner(i);
     }
 
@@ -2518,7 +2694,15 @@ impl App {
         self.editor_load_offer();
     }
 
-    fn editor_add_dep(&mut self) {
+    fn editor_set_extra(&mut self, v: bool) {
+        self.ui().global::<Editor>().set_extra(v);
+        self.editor_commit();
+        self.editor_show_deps();
+        self.editor_show_dep();
+    }
+
+    /// Adds a deployment, or an additional download.
+    fn editor_add_dep(&mut self, extra: bool) {
         self.editor_commit();
         let Some(ed) = &mut self.editor else { return };
         let channel = ed
@@ -2528,10 +2712,12 @@ impl App {
             .map(|d| d.channel.clone())
             .unwrap_or(Channel::Releases { prerelease: false });
         let id = ed.app.next_deployment_id();
-        ed.app
-            .deployments
-            .push(Deployment::new(id, channel, Kind::Binary, String::new()));
+        let kind = if extra { Kind::Apk } else { Kind::Binary };
+        ed.app.deployments.push(Deployment { extra, ..Deployment::new(id, channel, kind, String::new()) });
         ed.selected = ed.app.deployments.len() - 1;
+        // The form shows it first: loading its files takes in what the form says.
+        self.editor_show_deps();
+        self.editor_show_dep();
         self.editor_load_offer();
     }
 
@@ -2542,6 +2728,7 @@ impl App {
             return;
         }
         let d = ed.app.deployments.remove(i);
+        ed.app.settle_extras();
         if i < ed.selected {
             ed.selected -= 1;
         }

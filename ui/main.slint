@@ -17,9 +17,9 @@ import { Prefs, OptionsPanel } from "options.slint";
 import { About, AboutDialog } from "about.slint";
 import { Editor, EditorDialog } from "editor.slint";
 import { Keys } from "keys.slint";
-import { PlanView, Picker, Confirm, Groups, PlanDialog, PickerDialog, ConfirmDialog, GroupDialog } from "dialogs.slint";
+import { PlanView, Picker, Confirm, Groups, Extras, PlanDialog, PickerDialog, ConfirmDialog, GroupDialog, ExtrasDialog } from "dialogs.slint";
 
-export { Theme, About, IconArt, Apps, Prefs, Editor, PlanView, Picker, Confirm, Groups, AppRow, GroupRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt }
+export { Theme, About, IconArt, Apps, Prefs, Editor, PlanView, Picker, Confirm, Groups, Extras, AppRow, GroupRow, DepRow, DirRow, PlanRow, Cand, EdDep, PickOpt }
 
 // The right edge: brings the options in on a tap (or a rest, if asked).
 component EdgeStrip inherits Rectangle {
@@ -246,11 +246,19 @@ export component MainWindow inherits Window {
 
     changed right-pos => { Tips.hide(); }
     // A tip whose control went with a dialog would stay behind.
-    property <bool> any-dialog: Editor.shown || PlanView.shown || Picker.shown || Confirm.shown || Groups.shown || About.shown;
+    property <bool> any-dialog: Editor.shown || PlanView.shown || Picker.shown || Confirm.shown || Groups.shown || Extras.shown || About.shown;
     changed any-dialog => {
         Tips.hide();
         // The dialog that had the keyboard is gone.
         if !self.any-dialog { keys.focus(); }
+    }
+
+    // It makes way for another dialog: its tip goes too, and the remove
+    // question, which takes no keys itself, needs Escape handled here.
+    property <bool> extras-shown: Extras.shown;
+    changed extras-shown => {
+        Tips.hide();
+        if !self.extras-shown && Confirm.shown { keys.focus(); }
     }
 
     forward-focus: keys;
@@ -259,6 +267,7 @@ export component MainWindow inherits Window {
             if e.text == Key.Escape {
                 if Picker.shown { Picker.cancel(); return accept; }
                 if Groups.shown { Groups.cancel(); return accept; }
+                if Extras.shown { Extras.close(); return accept; }
                 if Confirm.shown { Confirm.cancel(); return accept; }
                 if PlanView.shown && !PlanView.applying { PlanView.cancel(); return accept; }
                 if Editor.shown { Editor.cancel(); return accept; }
@@ -359,6 +368,13 @@ export component MainWindow inherits Window {
     }
 
     if Groups.shown: GroupDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+
+    if Extras.shown: ExtrasDialog {
         x: 0;
         y: 0;
         width: root.width;

@@ -30,6 +30,9 @@ export global Apps {
     callback check(int);
     callback edit(int);
     callback remove(int);
+    // The app's additional downloads: add one, or list them.
+    callback add-extra(int);
+    callback show-extras(int);
     callback open-page(int);
     callback cancel-busy();
     // The order of the list: an index into sort-names, and reversed or not.
@@ -256,6 +259,45 @@ component DepLine inherits Rectangle {
     hover := TouchArea { enabled: root.dep.tone == 4; }
 }
 
+// By an app's name: updating it also downloads other files. A click lists them.
+component ExtrasMark inherits Rectangle {
+    in property <AppRow> app;
+    callback clicked;
+    property <color> tint: root.app.extras-tone == 4 ? Theme.danger.brighter(30%)
+        : root.app.extras-tone == 2 ? Theme.accent
+        : touch.has-hover ? Theme.text : Theme.text-dim;
+    width: 42px;
+    height: 24px;
+    border-radius: 6px;
+    background: touch.has-hover ? #ffffff10 : transparent;
+    accessible-role: button;
+    accessible-label: root.app.extras-tip;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        x: 4px;
+        y: (parent.height - self.height) / 2;
+        width: 13px;
+        height: 13px;
+        line: MoreIcons.plus-line;
+        weight: 2.6;
+        tint: root.tint;
+    }
+    Icon {
+        x: 18px;
+        y: (parent.height - self.height) / 2;
+        width: 19px;
+        height: 19px;
+        line: MoreIcons.download-line;
+        weight: 2;
+        tint: root.tint;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Tip { text: root.app.extras-tip; hover: touch.has-hover; pressed: touch.pressed; }
+}
+
 component AppCard inherits Rectangle {
     in property <AppRow> app;
     in property <int> index;
@@ -298,6 +340,13 @@ component AppCard inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 0;
                     overflow: elide;
+                }
+                if root.app.extras > 0: VerticalLayout {
+                    alignment: center;
+                    ExtrasMark {
+                        app: root.app;
+                        clicked => { Apps.show-extras(root.index); }
+                    }
                 }
                 Text {
                     text: root.app.repo;
@@ -393,6 +442,8 @@ component AppCard inherits Rectangle {
                 MenuItem { text: "Check for updates"; clicked => { Apps.check(root.index); } }
                 MenuItem { text: "Force update (reinstall)"; clicked => { Apps.force(root.index); } }
                 MenuItem { text: "Edit…"; clicked => { Apps.edit(root.index); } }
+                MenuItem { text: "Add a download…"; clicked => { Apps.add-extra(root.index); } }
+                if root.app.extras > 0: MenuItem { text: "Additional downloads…"; clicked => { Apps.show-extras(root.index); } }
                 MenuItem { text: "Open the repository page"; clicked => { Apps.open-page(root.index); } }
                 Rectangle { height: 1px; background: Theme.border; }
                 MenuItem { text: "Remove…"; clicked => { Apps.remove(root.index); } }

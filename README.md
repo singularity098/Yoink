@@ -67,7 +67,8 @@ choose it with *Open With* or in System Settings → File Associations.
 
 One app can have **several deployments**, for example a plugin and its
 standalone build, a desktop app and its Android APK, or an app's phone and
-Wear OS APKs, each from Releases or Actions.
+Wear OS APKs, each from Releases or Actions. Each has its own line on the
+app's card, unless it is an additional download (see below).
 
 ## How updating works
 
@@ -113,6 +114,15 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
 - **The list** shows each app's kind, source and version, with a status
   pill (up to date, update, not installed) and a note when a newer build is still
   in progress. It takes two columns when the window is wide enough.
+- **Additional downloads**: a file that only goes along with an app (its
+  Android APK, say) needn't have a line on the card. Choose *Add a
+  download…* in the app's ⋮ menu, or *Add a download* in its edit dialog, and
+  pick the file; the *Additional download* switch there turns a deployment
+  into one, or back. It is checked and updated with the app, and goes where
+  its kind goes (an APK to the APK folder). A small *+* and download icon next to
+  the app's name marks an app that has them (coloured when one is new, red
+  when one failed): click it to see how each stands, download it again, edit
+  or remove it. **Force update** leaves them alone.
 - **Sort** the list by date added, name, last updated, updates first or
   repository, optionally reversed. Yoink remembers your choice.
 - **Groups** split the list into sections: *My groups* (yours, by type or
@@ -262,6 +272,7 @@ Deployment options, for `add` and `edit`:
 | `--formats vst2,vst3,lv2,clap` | which plugin formats to install |
 | `--install-name NAME` | the executable's name in your bin folder |
 | `--desktop`, `--no-desktop` | whether to write a desktop entry |
+| `--additional`, `--no-additional` | whether it is an additional download, shown as an icon by the app's name (for `edit`: an app needs a deployment of its own first) |
 
 **In scripts:** a command that would change files asks first when run from a
 terminal; elsewhere it needs `-y` (`--yes`), or it changes nothing and
@@ -366,9 +377,8 @@ themes, that deals only in APKs and installs them itself.
   and updated with the app, a new APK replacing the previous one. A small *+* and
   download icon next to the app's name marks an app that has them (coloured when
   one is new, red when one failed): tap it for the list. If one zip
-  holds several APKs, *APK inside the zip* says which (`wear-*.apk`). On the
-  desktop, these are an app's other deployments, each with its own line on the
-  app's card, so there is no such icon there.
+  holds several APKs, *APK inside the zip* says which (`wear-*.apk`). The
+  desktop has them too, and there they can be any kind of file.
 - **Download only** (a switch in the edit screen) does the same for an app you
   don't want on the phone at all. The desktop has no such switch, as it only
   ever saves APKs.
