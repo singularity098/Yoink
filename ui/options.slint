@@ -91,7 +91,7 @@ component DirLine inherits VerticalLayout {
         spacing: 6px;
         field := TextField {
             text: root.entry.path;
-            placeholder: "Not set";
+            placeholder: root.entry.placeholder;
             clearable: false;
             accepted(t) => { root.interacted(); Prefs.set-dir(root.entry.id, t); }
             // Saved when the field loses focus too.

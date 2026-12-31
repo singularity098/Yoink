@@ -1383,7 +1383,8 @@ fn options(args: &[String]) -> Result<u8> {
             println!("Folders:");
             for (id, label, _) in DIR_INFO {
                 let v = s.dirs.get(id);
-                println!("  {id:<18} {:<40} {label}", if v.is_empty() { "(not set)" } else { v });
+                let v = if v.is_empty() { format!("({})", s.dirs.when_empty(id).replace("Not set", "not set")) } else { v.to_string() };
+                println!("  {id:<18} {v:<40} {label}");
             }
             println!("Other:");
             for (key, what) in FLAGS {

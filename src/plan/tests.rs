@@ -16,6 +16,7 @@ fn env() -> Env {
         appimage: d("Applications"),
         bin: d("bin"),
         lib: d("lib"),
+        apps: String::new(),
         share: d("share"),
         package: d("packages"),
         vst2: d("vst"),
@@ -114,7 +115,7 @@ fn ready(p: Prep) -> Task {
 fn stops(env: &Env) -> Vec<PathBuf> {
     crate::config::DIR_INFO
         .iter()
-        .map(|d| env.dirs.path(d.0).unwrap())
+        .filter_map(|d| env.dirs.path(d.0).ok())
         .chain([env.dirs.desktop().unwrap(), env.dirs.icons().unwrap()])
         .collect()
 }
@@ -778,6 +779,47 @@ fn an_app_with_its_own_files_is_kept_together() {
     r.unwrap();
     assert!(std::fs::symlink_metadata(h.join("bin/tool")).is_err());
     assert!(!h.join("lib/yoink").exists() && h.join("lib").exists());
+}
+
+#[test]
+fn app_files_go_to_the_folder_set_for_them() {
+    let mut env = env();
+    let mut lib = Library::default();
+    let h = env.root.join("home");
+    let (mut app, mut dep) = app(Kind::Binary);
+    app.deployments = vec![dep.clone()];
+    let plan = |env: &Env, lib: &Library, app: &App, dep: &Deployment| {
+        let s = player(env, "tool.tar.gz", true);
+        build(&PlanContext { dirs: &env.dirs, library: lib }, app, dep, &remote("tool.tar.gz", "v1"), &s)
+    };
+    let (placed, r) = apply(&ready(plan(&env, &lib, &app, &dep).unwrap()), &stops(&env));
+    r.unwrap();
+    assert!(h.join("lib/yoink/tool/tool").is_file());
+    dep.installed = Some(installed("v1", placed));
+    app.deployments = vec![dep.clone()];
+    lib.apps = vec![app.clone()];
+
+    // Another folder: the next update moves it, link and all.
+    env.dirs.apps = h.join("sync/apps").display().to_string();
+    let (placed, r) = apply(&ready(plan(&env, &lib, &app, &dep).unwrap()), &stops(&env));
+    r.unwrap();
+    let home = h.join("sync/apps/tool");
+    assert!(home.join("models/rife/flownet.bin").is_file());
+    assert_eq!(h.join("bin/tool").canonicalize().unwrap(), home.join("tool").canonicalize().unwrap());
+    assert!(!h.join("lib/yoink").exists());
+    dep.installed = Some(installed("v1", placed));
+
+    // Where the link or the kept archive goes, it would replace them; also
+    // by another path to the same folder.
+    std::os::unix::fs::symlink(h.join("bin"), h.join("bin-link")).unwrap();
+    for bad in ["bin", "bin-link", "packages"] {
+        env.dirs.apps = h.join(bad).display().to_string();
+        let Err(e) = plan(&env, &lib, &app, &dep) else { panic!("{bad} was accepted") };
+        assert!(e.to_string().contains("App files"), "{e}");
+    }
+    // Beside other apps is fine.
+    env.dirs.apps = h.join("Applications").display().to_string();
+    ready(plan(&env, &lib, &app, &dep).unwrap());
 }
 
 #[test]

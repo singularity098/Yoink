@@ -707,9 +707,19 @@ pub fn build(
                     let bundle = if yoink { None } else { detect::bundle(root, c, p) };
                     if let Some(base) = &bundle {
                         // It needs what came with it: the folder stays
-                        // whole, and the bin folder gets a link. (In a folder
-                        // of Yoink's: lib/ has other programs' folders.)
-                        let home = ctx.dirs.path("lib")?.join("yoink").join(file_name(&dest));
+                        // whole, and the bin folder gets a link.
+                        let home = ctx.dirs.apps()?.join(file_name(&dest));
+                        // The folder is replaced whole: nothing else this
+                        // puts in place may be in it (or be it).
+                        let real = real_folder(&home);
+                        if let Some(f) = new_files.iter().chain([&dest]).find(|f| real_folder(f).starts_with(&real)) {
+                            bail!(
+                                "{} would be kept in {}, where {} goes: choose another App files folder (Options)",
+                                app.name,
+                                tilde(&home),
+                                tilde(f)
+                            );
+                        }
                         let src = if base.as_os_str().is_empty() { root.to_path_buf() } else { root.join(base) };
                         install(&mut actions, &mut new_files, src, home.clone(), true, true);
                         let existing = ctx.existing(&dest, dep);
@@ -888,6 +898,15 @@ fn real_place(path: &Path) -> PathBuf {
         (Some(dir), Some(name)) => dir.join(name),
         _ => path.to_path_buf(),
     }
+}
+
+/// Where `path` is or will be, the links of the nearest folder above it
+/// that exists followed.
+fn real_folder(path: &Path) -> PathBuf {
+    path.ancestors()
+        .skip(1)
+        .find_map(|a| Some(a.canonicalize().ok()?.join(path.strip_prefix(a).ok()?)))
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// Deletes `path`, which the deployment (every one of the app, with `dep`

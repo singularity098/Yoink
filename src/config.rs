@@ -13,6 +13,9 @@ pub struct Dirs {
     pub appimage: String,
     pub bin: String,
     pub lib: String,
+    /// Where apps that need the files they came with are kept, a folder
+    /// each; empty for `yoink/` in the lib folder.
+    pub apps: String,
     pub share: String,
     pub package: String,
     pub vst2: String,
@@ -30,6 +33,7 @@ impl Default for Dirs {
             appimage: "~/Applications".into(),
             bin: "~/.local/bin".into(),
             lib: "~/.local/lib".into(),
+            apps: String::new(),
             share: "~/.local/share".into(),
             package: "~/.local/share/yoink/packages".into(),
             vst2: "~/.vst".into(),
@@ -46,7 +50,8 @@ impl Default for Dirs {
 pub const DIR_INFO: &[(&str, &str, &str)] = &[
     ("appimage", "AppImages", "AppImages are delivered here."),
     ("bin", "Executables (bin)", "Single executables, and the bin/ of packages laid out as bin, lib, share."),
-    ("lib", "Libraries (lib)", "The lib/ of packages laid out as bin, lib, share. Apps that need the files they came with go whole into yoink/ here."),
+    ("lib", "Libraries (lib)", "The lib/ of packages laid out as bin, lib, share."),
+    ("apps", "App files", "Apps that come with libraries or models, a folder each."),
     (
         "share",
         "Shared data (share)",
@@ -66,6 +71,7 @@ impl Dirs {
             "appimage" => &self.appimage,
             "bin" => &self.bin,
             "lib" => &self.lib,
+            "apps" => &self.apps,
             "share" => &self.share,
             "package" => &self.package,
             "vst2" => &self.vst2,
@@ -82,6 +88,7 @@ impl Dirs {
             "appimage" => &mut self.appimage,
             "bin" => &mut self.bin,
             "lib" => &mut self.lib,
+            "apps" => &mut self.apps,
             "share" => &mut self.share,
             "package" => &mut self.package,
             "vst2" => &mut self.vst2,
@@ -107,6 +114,25 @@ impl Dirs {
         }
         check_dir(raw)?;
         Ok(expand(raw))
+    }
+
+    /// Where apps that need the files they came with are kept: the folder
+    /// set for them, else `yoink/` in the lib folder (which has other
+    /// programs' folders too).
+    pub fn apps(&self) -> anyhow::Result<PathBuf> {
+        if self.apps.trim().is_empty() {
+            Ok(self.path("lib")?.join("yoink"))
+        } else {
+            self.path("apps")
+        }
+    }
+
+    /// What a folder left empty means, to show in its place.
+    pub fn when_empty(&self, id: &str) -> String {
+        match id {
+            "apps" => self.apps().map(|p| tilde(&p)).unwrap_or_else(|_| "Not set".into()),
+            _ => "Not set".into(),
+        }
     }
 
     /// Where desktop entries are written: `applications/` in the share
@@ -318,6 +344,17 @@ mod tests {
         // Folders that are no longer settings are ignored.
         let old: Settings = toml::from_str("[dirs]\ndesktop = \"/d/applications\"\nicons = \"/i\"\n").unwrap();
         assert_eq!(old.dirs, Dirs::default());
+    }
+
+    #[test]
+    fn app_files_default_to_the_lib_folder() {
+        let mut d = Dirs { lib: "/l".into(), ..Dirs::default() };
+        assert_eq!(d.apps().unwrap(), PathBuf::from("/l/yoink"));
+        assert_eq!(d.when_empty("apps"), "/l/yoink");
+        d.set("apps", "/sync/apps".into());
+        assert_eq!(d.apps().unwrap(), PathBuf::from("/sync/apps"));
+        d.set("apps", "sync".into());
+        assert!(d.apps().is_err());
     }
 
     #[test]

@@ -2914,6 +2914,7 @@ impl App {
                 label: (*label).into(),
                 path: self.settings.dirs.get(id).into(),
                 detail: (*detail).into(),
+                placeholder: self.settings.dirs.when_empty(id).into(),
             })
             .collect();
         p.set_dirs(ModelRc::new(VecModel::from(dirs)));
@@ -2981,6 +2982,9 @@ impl App {
         }
         self.settings.dirs.set(id, path);
         self.save_settings();
+        if id == "apps" {
+            self.toast("Apps move there when they next update (Force update moves one now)", false);
+        }
         if id == "share" {
             match crate::plasma::follow(&self.settings.dirs) {
                 Ok(Some(_)) => self.toast("Plasma will look in the new folder from the next login", false),
@@ -2992,7 +2996,8 @@ impl App {
     }
 
     fn choose_dir(&mut self, id: String) {
-        let start = self.settings.dirs.path(&id).ok();
+        let dirs = &self.settings.dirs;
+        let start = if id == "apps" { dirs.apps() } else { dirs.path(&id) }.ok();
         std::thread::spawn(move || {
             let mut d = rfd::FileDialog::new().set_title("Pick a folder");
             if let Some(s) = start.filter(|s| s.is_dir()) {

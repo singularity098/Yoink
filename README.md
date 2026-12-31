@@ -54,8 +54,8 @@ pointed at where it was delivered, or one Yoink writes. Entries go to
 **Apps that need their files.** When the executable comes with libraries or
 with folders of data (Viddy's RIFE library and model, say), copying it alone
 would break it. Yoink then puts its whole folder in
-`~/.local/lib/yoink/<name>` (below your lib folder) and a link to the
-executable in your bin folder. An update replaces the folder whole, so keep
+`~/.local/lib/yoink/<name>` (below your lib folder, or in the *App files*
+folder you set, see below) and a link to the executable in your bin folder. An update replaces the folder whole, so keep
 nothing of your own in it. The same goes for a package with the app beside its
 own `bin/` and `lib/`: those are not spread over yours. (Yoink for Android
 needs none of this: an APK carries its files itself.)
@@ -149,7 +149,8 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
   first), or just stop managing it.
 - **Options** (the gear, or `,`; either again to close) slide out from the right:
   - **GitHub**: your token.
-  - **Folders**: where each kind of package goes, a folder per app for the
+  - **Folders**: where each kind of package goes, where apps that need their
+    files are kept, a folder per app for the
     kept archives, and the KDE Plasma option described below.
   - **Updates**: check when Yoink starts, and simultaneous downloads (up to
     three apps at once when updating several).
@@ -198,6 +199,28 @@ Yoink** appears in the toolbar. Replacing the running executable is safe.
 The deployment's *Desktop entry* setting works like any other app's:
 `yoink.desktop` and `yoink.svg` go to `applications/` and `icons/` in your
 share folder and are removed with it.
+
+### App files in a folder of your own (or a synced one)
+
+Options → Folders → *App files* (or `yoink options apps ~/Sync/Apps`) sets
+where the apps that need their files are kept, one subfolder each. Left
+empty, that is `yoink/` in your lib folder. It can't be the folder the
+app's link or kept archive goes to (bin or packages).
+
+Apps already installed move there when they next update; *Force update*
+(`yoink update APP --force`) moves one at once.
+
+To share the folder between computers, set it on each and let your sync
+program finish before installing or updating the same app on the next one.
+Each computer has its own list of apps and its own links in the bin folder,
+so install the app on each: the plan warns that the folder is already there,
+and Apply replaces it with the same files. Deleting an app's files on one
+computer deletes them from the synced folder, so for the others too; to stop
+managing it on one only, keep its files. Files an app downloads by itself,
+outside its own folder, are not Yoink's and stay where the app puts them.
+
+Yoink for Android has no such setting: Android keeps an app's files inside
+the installed APK. Its APK folder can be any folder you pick.
 
 ### A share folder in a synced folder (KDE Plasma)
 
