@@ -218,8 +218,9 @@ pub struct Deployment {
     /// Write a .desktop file (AppImages and binaries).
     #[serde(default)]
     pub desktop: bool,
-    /// An additional download: shown as an icon by the app's name, not as a
-    /// line of its card (see `App::is_extra`).
+    /// An additional download: only saved, never installed, and shown as an
+    /// icon by the app's name, not as a line of its card (see
+    /// `App::is_extra`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extra: bool,
     #[serde(default)]

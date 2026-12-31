@@ -63,8 +63,9 @@ Deployment options:
   --formats LIST                   plugin formats to install: vst2,vst3,lv2,clap
   --install-name NAME              the executable's name in the bin folder
   --desktop | --no-desktop         write a desktop entry (AppImages, binaries)
-  --additional | --no-additional   an additional download: an icon by the app's name
-                                   in the window, not a line on its card
+  --additional | --no-additional   an additional download: only saved, not installed;
+                                   an icon by the app's name in the window, not a
+                                   line on its card
 
 Options and token:
   options [KEY [VALUE]]            show the options, one of them, or set one
@@ -506,11 +507,11 @@ fn print_dep(d: &Deployment) {
     if d.kind == Kind::Binary && !d.install_name.is_empty() {
         println!("  installed as   {}", d.install_name);
     }
-    if d.kind.has_desktop_entry() {
+    if d.kind.has_desktop_entry() && !d.extra {
         println!("  desktop entry  {}", yes_no(d.desktop));
     }
     if d.extra {
-        println!("  additional     yes");
+        println!("  additional     yes (download only)");
     }
     println!("  installed      {}", installed_text(d));
     if let Some(i) = &d.installed {

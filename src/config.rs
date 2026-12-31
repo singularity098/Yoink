@@ -46,13 +46,13 @@ impl Default for Dirs {
 pub const DIR_INFO: &[(&str, &str, &str)] = &[
     ("appimage", "AppImages", "AppImages are delivered here."),
     ("bin", "Executables (bin)", "Single executables, and the bin/ of packages laid out as bin, lib, share."),
-    ("lib", "Libraries (lib)", "The lib/ of packages laid out as bin, lib, share."),
+    ("lib", "Libraries (lib)", "The lib/ of packages laid out as bin, lib, share. Apps that need the files they came with go whole into yoink/ here."),
     (
         "share",
         "Shared data (share)",
         "The share/ of packages laid out as bin, lib, share, and where desktop entries (applications/), icons (icons/) and file types (mime/) are written.",
     ),
-    ("package", "Packages", "The archives that binaries and plugins came in are kept here."),
+    ("package", "Packages", "The archives that binaries and plugins came in are kept here, and additional downloads are saved here."),
     ("vst3", "VST3 plugins", "Where .vst3 bundles go."),
     ("lv2", "LV2 plugins", "Where .lv2 bundles go."),
     ("clap", "CLAP plugins", "Where .clap plugins go."),

@@ -228,6 +228,11 @@ fn find_prefix(root: &Path, c: &Contents) -> Option<PathBuf> {
             if !has_more {
                 continue;
             }
+            // An executable beside bin/ is the app: that bin/ and lib/ are
+            // its own (helpers, libraries), not to be spread over the system's.
+            if c.executables.iter().any(|e| e.parent() == Some(prefix.as_path())) {
+                continue;
+            }
             if best
                 .as_ref()
                 .is_none_or(|b| prefix.components().count() < b.components().count())
@@ -237,6 +242,63 @@ fn find_prefix(root: &Path, c: &Contents) -> Option<PathBuf> {
         }
     }
     best
+}
+
+/// Folders that only document an app or fit it into the system: it runs
+/// without them beside it.
+const SIDE_FOLDERS: &[&str] = &[
+    "doc", "docs", "man", "manual", "licenses", "license", "complete", "completion", "completions",
+    "autocomplete", "contrib", "examples", "screenshots", "icons", "hicolor", "mimetypes", "applications",
+    "mime", "systemd", "include",
+];
+
+/// The folder (relative to the package's root) that the executable `exe`
+/// needs whole, if it needs more than itself: libraries, or folders of
+/// models, resources or helpers. None: it can be installed alone.
+pub fn bundle(root: &Path, c: &Contents, exe: &Path) -> Option<PathBuf> {
+    let parent = exe.parent().unwrap_or(Path::new(""));
+    let base = match parent.file_name() {
+        Some(n) if n == "bin" => parent.parent().unwrap_or(Path::new("")),
+        _ => parent,
+    };
+    let needs = c.shared_libs.iter().any(|l| l.starts_with(base)) || {
+        let in_bin = base != parent;
+        std::fs::read_dir(root.join(base)).ok()?.filter_map(|e| e.ok()).any(|e| {
+            let own_bin = in_bin && e.file_name() == "bin";
+            !own_bin && e.file_type().is_ok_and(|t| t.is_dir()) && holds_data(&e.path(), 0)
+        })
+    };
+    needs.then(|| base.to_path_buf())
+}
+
+/// Whether a folder of a package holds something the app may load: not
+/// plugin bundles, documentation, or what `scan` finds a place for.
+fn holds_data(dir: &Path, depth: usize) -> bool {
+    let name = lower_name(dir);
+    let bundle = [".vst3", ".lv2", ".clap", ".app"].iter().any(|x| name.ends_with(x));
+    if depth > 12 || bundle || name == "__macosx" || SIDE_FOLDERS.contains(&name.as_str()) {
+        return false;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.filter_map(|e| e.ok()).any(|e| match e.file_type() {
+        Ok(t) if t.is_dir() => holds_data(&e.path(), depth + 1),
+        Ok(_) => {
+            let n = lower_name(&e.path());
+            ![".vst3", ".clap", ".desktop", ".md"].iter().any(|x| n.ends_with(x))
+        }
+        Err(_) => false,
+    })
+}
+
+/// The app among several executables, when the layout tells: the only one
+/// that has all the others in folders beside it (its helpers).
+pub fn top_executable(executables: &[PathBuf]) -> Option<&PathBuf> {
+    executables.iter().find(|e| {
+        let dir = e.parent().unwrap_or(Path::new(""));
+        executables
+            .iter()
+            .all(|o| o == *e || o.starts_with(dir.join("bin")) || o.starts_with(dir.join("lib")))
+    })
 }
 
 /// A kind for a file offered by a release or run, from its name.

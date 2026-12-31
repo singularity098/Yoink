@@ -790,8 +790,7 @@ impl App {
             .unwrap_or_default();
         let installed = d.installed.as_ref().map(|i| i.version.clone()).unwrap_or_default();
         let latest = st.remote.as_ref().map(|r| r.version.clone()).unwrap_or_default();
-        // An APK is only saved here: an additional one is a download.
-        let missing = if app.is_extra(d) && d.kind == Kind::Apk { "not downloaded" } else { "not installed" };
+        let missing = if app.is_extra(d) { "not downloaded" } else { "not installed" };
         let (tone, status) = if let Some(w) = &st.working {
             (3, w.clone())
         } else if st.checking {

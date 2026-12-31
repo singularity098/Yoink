@@ -51,7 +51,7 @@ pub fn prepare(
     let up_to_date = |r: &Remote| !force && dep.installed.as_ref().is_some_and(|i| i.key == r.key);
     let slot = format!("{}/{}", app.id, dep.id);
     let fetch = |r: &Remote, step: &mut dyn FnMut(Step)| {
-        plan::stage(forge, &slot, r, cancel, &mut |done, total| {
+        plan::stage(forge, &slot, r, !plan::saved_whole(app, dep), cancel, &mut |done, total| {
             step(Step::Downloading(done, total.unwrap_or(r.size).max(1)))
         })
     };

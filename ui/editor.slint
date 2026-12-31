@@ -617,8 +617,9 @@ export component EditorDialog inherits Rectangle {
                                     Chip { text: "APK"; selected: Editor.kind == 3; tip: "An Android app, saved for your phone"; clicked => { Editor.set-kind(3); } }
                                 }
                                 Text {
-                                    text: Editor.kind == 0 ? "Delivered to the AppImages folder; an AppImage inside a zip is unpacked and the zip discarded. The previous version's AppImage is deleted."
-                                        : Editor.kind == 1 ? "The executable goes to the bin folder; a package laid out as bin/, lib/, share/ goes to those folders. The package is kept in the packages folder."
+                                    text: Editor.extra && Editor.kind != 3 ? "Saved to the packages folder as it is, replacing the previous version. Nothing in it is installed."
+                                        : Editor.kind == 0 ? "Delivered to the AppImages folder; an AppImage inside a zip is unpacked and the zip discarded. The previous version's AppImage is deleted."
+                                        : Editor.kind == 1 ? "The executable goes to the bin folder; a package laid out as bin/, lib/, share/ goes to those folders. An app that comes with libraries or data of its own is kept together in a folder, with a link in bin. The package is kept in the packages folder."
                                         : Editor.kind == 2 ? "Bundles go to the plugin folders, replacing older versions. The package is kept in the packages folder."
                                         : "Saved to the APK folder, replacing the previous APK. Installing it on the phone is up to you.";
                                     color: Theme.text-faint;
@@ -627,13 +628,13 @@ export component EditorDialog inherits Rectangle {
                                 }
                                 if Editor.can-extra: SettingRow {
                                     label: "Additional download";
-                                    detail: "Show it as an icon by the app's name, not as a line on its card";
+                                    detail: "Only download it, without installing it. It shows as an icon by the app's name, not as a line on its card";
                                     Toggle {
                                         checked: Editor.extra;
                                         toggled(v) => { Editor.set-extra(v); }
                                     }
                                 }
-                                if Editor.kind == 0 || Editor.kind == 1: SettingRow {
+                                if !Editor.extra && (Editor.kind == 0 || Editor.kind == 1): SettingRow {
                                     label: "Desktop entry";
                                     detail: "Write a .desktop file so it shows in your app menu, and register the file types it opens";
                                     Toggle {
@@ -641,7 +642,7 @@ export component EditorDialog inherits Rectangle {
                                         toggled(v) => { Editor.desktop = v; }
                                     }
                                 }
-                                if Editor.kind == 1: HorizontalLayout {
+                                if !Editor.extra && Editor.kind == 1: HorizontalLayout {
                                     spacing: 8px;
                                     Text {
                                         text: "Name in bin";
@@ -655,7 +656,7 @@ export component EditorDialog inherits Rectangle {
                                         placeholder: "the executable's own name";
                                     }
                                 }
-                                if Editor.kind == 2: VerticalLayout {
+                                if !Editor.extra && Editor.kind == 2: VerticalLayout {
                                     spacing: 8px;
                                     Text {
                                         text: "Formats to deliver";

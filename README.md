@@ -41,7 +41,7 @@ Once installed, Yoink keeps itself up to date (see below).
 | Kind | Where it goes |
 | --- | --- |
 | **AppImage** | Your AppImages folder (`~/Applications`). An AppImage inside a zip is unpacked and the zip discarded. The previous version is replaced. |
-| **Binary** | A lone executable goes to your bin folder (`~/.local/bin`): a compiled program or, in a package without one, a script (a launcher starting with `#!`). A package laid out as `bin/`, `lib/`, `share/` is spread over your bin, lib and share folders. The archive is kept in the packages folder, one subfolder per app (unless you turn that off). |
+| **Binary** | A lone executable goes to your bin folder (`~/.local/bin`): a compiled program or, in a package without one, a script (a launcher starting with `#!`). A package laid out as `bin/`, `lib/`, `share/` is spread over your bin, lib and share folders. An app that comes with libraries, models or other data of its own is kept together (see below). The archive is kept in the packages folder, one subfolder per app (unless you turn that off). |
 | **Plugin** | `.vst3`, `.lv2` and `.clap` plugins go to their own folders, replacing older versions. VST2 plugins are plain `.so` files, so you pick which ones once, at the first install. |
 | **APK** | Saved to your APK folder for syncing to your phone, replacing the previous one. Installing it on the phone is up to you, or to Yoink for Android. |
 
@@ -50,6 +50,15 @@ can also get a `.desktop` entry: the one inside the AppImage or package,
 pointed at where it was delivered, or one Yoink writes. Entries go to
 `applications/` and their icons to `icons/` in your share folder
 (`~/.local/share`), where desktops look for them.
+
+**Apps that need their files.** When the executable comes with libraries or
+with folders of data (Viddy's RIFE library and model, say), copying it alone
+would break it. Yoink then puts its whole folder in
+`~/.local/lib/yoink/<name>` (below your lib folder) and a link to the
+executable in your bin folder. An update replaces the folder whole, so keep
+nothing of your own in it. The same goes for a package with the app beside its
+own `bin/` and `lib/`: those are not spread over yours. (Yoink for Android
+needs none of this: an APK carries its files itself.)
 
 **File types.** With its desktop entry on, an app's file types are
 registered too, so the file manager opens its files in it and shows their
@@ -118,8 +127,9 @@ GitHub only allows Actions builds to be downloaded with a token (see below).
   Android APK, say) needn't have a line on the card. Choose *Add a
   download…* in the app's ⋮ menu, or *Add a download* in its edit dialog, and
   pick the file; the *Additional download* switch there turns a deployment
-  into one, or back. It is checked and updated with the app, and goes where
-  its kind goes (an APK to the APK folder). A small *+* and download icon next to
+  into one, or back. It is only downloaded, never installed: the file is
+  saved as it is to the packages folder (an APK to the APK folder), and
+  replaced when the app's updates bring a new one. A small *+* and download icon next to
   the app's name marks an app that has them (coloured when one is new, red
   when one failed): click it to see how each stands, download it again, edit
   or remove it. **Force update** leaves them alone.
@@ -272,7 +282,7 @@ Deployment options, for `add` and `edit`:
 | `--formats vst2,vst3,lv2,clap` | which plugin formats to install |
 | `--install-name NAME` | the executable's name in your bin folder |
 | `--desktop`, `--no-desktop` | whether to write a desktop entry |
-| `--additional`, `--no-additional` | whether it is an additional download, shown as an icon by the app's name (for `edit`: an app needs a deployment of its own first) |
+| `--additional`, `--no-additional` | whether it is an additional download, only saved and not installed, shown as an icon by the app's name (for `edit`: an app needs a deployment of its own first) |
 
 **In scripts:** a command that would change files asks first when run from a
 terminal; elsewhere it needs `-y` (`--yes`), or it changes nothing and
@@ -378,7 +388,7 @@ themes, that deals only in APKs and installs them itself.
   download icon next to the app's name marks an app that has them (coloured when
   one is new, red when one failed): tap it for the list. If one zip
   holds several APKs, *APK inside the zip* says which (`wear-*.apk`). The
-  desktop has them too, and there they can be any kind of file.
+  desktop has them too, and there they can be any kind of file, also only saved.
 - **Download only** (a switch in the edit screen) does the same for an app you
   don't want on the phone at all. The desktop has no such switch, as it only
   ever saves APKs.

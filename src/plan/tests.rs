@@ -725,3 +725,106 @@ fn a_folder_replaces_a_file_and_back() {
     assert!(place(&env.root.join("missing"), &dest, false, false).is_err());
     assert_eq!(std::fs::read_dir(dest.parent().unwrap()).unwrap().count(), 1);
 }
+
+/// A player with its own libraries, model and helpers beside it.
+fn player(env: &Env, name: &str, helpers: bool) -> Staged {
+    let mut files = vec![
+        ("p/tool", elf(true), 0o755),
+        ("p/install.sh", b"#!/bin/sh\n".to_vec(), 0o755),
+        ("p/lib/rife.so", elf(false), 0o644),
+        ("p/models/rife/flownet.bin", b"model".to_vec(), 0o644),
+    ];
+    if helpers {
+        // (As from a zip, which loses the executable bit.)
+        files.push(("p/bin/ffmpeg", elf(true), 0o644));
+        files.push(("p/bin/qjs", elf(true), 0o644));
+    }
+    staged(env, name, &files)
+}
+
+#[test]
+fn an_app_with_its_own_files_is_kept_together() {
+    let env = env();
+    let mut lib = Library::default();
+    let h = env.root.join("home");
+    let (mut app, mut dep) = app(Kind::Binary);
+    // The version before was the executable alone.
+    write(&h.join("bin/tool"), b"old", 0o755);
+    dep.installed = Some(installed("v0", vec![h.join("bin/tool")]));
+    app.deployments = vec![dep.clone()];
+    lib.apps = vec![app.clone()];
+    for (helpers, version) in [(false, "v1"), (true, "v2"), (false, "v3")] {
+        let name = format!("tool-{version}.tar.gz");
+        let s = player(&env, &name, helpers);
+        let ctx = PlanContext { dirs: &env.dirs, library: &lib };
+        let t = ready(build(&ctx, &app, &dep, &remote(&name, version), &s).unwrap());
+        assert!(!t.rows().iter().any(|r| r.tone == 8), "{:?}", t.rows());
+        let (placed, r) = apply(&t, &stops(&env));
+        r.unwrap();
+        let home = h.join("lib/yoink/tool");
+        assert_eq!(h.join("bin/tool").canonicalize().unwrap(), home.join("tool").canonicalize().unwrap());
+        assert!(home.join("lib/rife.so").is_file() && home.join("models/rife/flownet.bin").is_file());
+        assert!(!h.join("bin/ffmpeg").exists() && !h.join("lib/rife.so").exists());
+        assert_eq!(home.join("bin/ffmpeg").exists(), helpers);
+        if helpers {
+            let mode = std::fs::metadata(home.join("bin/ffmpeg")).unwrap().permissions().mode();
+            assert_ne!(mode & 0o111, 0);
+        }
+        dep.installed = Some(installed(version, placed));
+        app.deployments = vec![dep.clone()];
+        lib.apps = vec![app.clone()];
+    }
+    let (_, r) = apply(&removal(&lib, &app, None), &stops(&env));
+    r.unwrap();
+    assert!(std::fs::symlink_metadata(h.join("bin/tool")).is_err());
+    assert!(!h.join("lib/yoink").exists() && h.join("lib").exists());
+}
+
+#[test]
+fn documentation_does_not_make_a_folder_needed() {
+    let env = env();
+    let lib = Library::default();
+    let ctx = PlanContext { dirs: &env.dirs, library: &lib };
+    let (app, dep) = app(Kind::Binary);
+    let s = staged(
+        &env,
+        "rg.tar.gz",
+        &[
+            ("rg/tool", elf(true), 0o755),
+            ("rg/doc/tool.1", b"man".to_vec(), 0o644),
+            ("rg/complete/_tool", b"zsh".to_vec(), 0o644),
+            ("rg/VST3/Tool.vst3/Contents/x.so", elf(false), 0o644),
+        ],
+    );
+    let t = ready(build(&ctx, &app, &dep, &remote("rg.tar.gz", "v1"), &s).unwrap());
+    assert!(!t.actions.iter().any(|a| matches!(a, Action::Link { .. })));
+    assert!(t.new_files.contains(&env.root.join("home/bin/tool")));
+}
+
+#[test]
+fn an_additional_download_is_only_saved() {
+    let env = env();
+    let mut lib = Library::default();
+    let h = env.root.join("home");
+    let (mut app, first) = app(Kind::Binary);
+    let mut extra = first.clone();
+    extra.id = "2".into();
+    extra.extra = true;
+    // An earlier Yoink spread it over the bin folder.
+    write(&h.join("bin/ffmpeg"), b"x", 0o755);
+    extra.installed = Some(installed("v0", vec![h.join("bin/ffmpeg")]));
+    app.deployments = vec![first, extra.clone()];
+    lib.apps = vec![app.clone()];
+    let ctx = PlanContext { dirs: &env.dirs, library: &lib };
+    for kind in [Kind::AppImage, Kind::Binary, Kind::Plugin] {
+        extra.kind = kind;
+        let mut s = player(&env, "full.tar.gz", true);
+        s.unpacked = None;
+        s.contents = Contents::default();
+        let t = ready(build(&ctx, &app, &extra, &remote("full.tar.gz", "v1"), &s).unwrap());
+        assert_eq!(t.new_files, vec![h.join("packages/tool/full.tar.gz")]);
+        apply(&t, &stops(&env)).1.unwrap();
+        assert!(h.join("packages/tool/full.tar.gz").is_file());
+        assert!(!h.join("bin/ffmpeg").exists());
+    }
+}

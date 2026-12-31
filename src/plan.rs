@@ -47,6 +47,18 @@ pub enum Action {
         exec: bool,
         existing: Existing,
     },
+    /// Links to the executable of an app installed as a whole folder.
+    Link {
+        target: PathBuf,
+        dest: PathBuf,
+        existing: Existing,
+    },
+    /// Saves an additional download, as it is.
+    Save {
+        src: PathBuf,
+        dest: PathBuf,
+        existing: Existing,
+    },
     /// Keeps the package the files came from.
     KeepPackage {
         src: PathBuf,
@@ -103,9 +115,11 @@ impl Task {
     /// Every path its actions write or delete.
     pub fn touched(&self) -> impl Iterator<Item = &Path> {
         self.actions.iter().filter_map(|a| match a {
-            Action::Install { dest, .. } | Action::KeepPackage { dest, .. } | Action::Write { dest, .. } => {
-                Some(dest.as_path())
-            }
+            Action::Install { dest, .. }
+            | Action::Link { dest, .. }
+            | Action::Save { dest, .. }
+            | Action::KeepPackage { dest, .. }
+            | Action::Write { dest, .. } => Some(dest.as_path()),
             Action::Delete { path, .. } => Some(path.as_path()),
             _ => None,
         })
@@ -171,6 +185,24 @@ impl Task {
                     .into(),
                     text: format!("{}{}", tilde(dest), if *dir { "/" } else { "" }),
                     detail: existing_detail(existing),
+                },
+                Action::Link { target, dest, existing } => Row {
+                    tone: replace_tone(existing),
+                    verb: "Link".into(),
+                    text: tilde(dest),
+                    detail: match existing {
+                        Existing::Nothing => format!("to {}", tilde(target)),
+                        e => format!("to {}; {}", tilde(target), existing_detail(e)),
+                    },
+                },
+                Action::Save { dest, existing, .. } => Row {
+                    tone: replace_tone(existing),
+                    verb: "Save".into(),
+                    text: tilde(dest),
+                    detail: match existing {
+                        Existing::Nothing => "download only".into(),
+                        e => format!("download only; {}", existing_detail(e)),
+                    },
                 },
                 Action::KeepPackage { dest, existing, .. } => Row {
                     tone: 5,
@@ -299,12 +331,20 @@ pub fn sha256_file(path: &Path) -> anyhow::Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-/// Downloads (unless already staged), verifies and unpacks a build for the
-/// deployment `slot` names.
+/// Whether a deployment's file is only saved, as it was downloaded: an
+/// additional download. (An APK is only ever saved, and is taken out of its
+/// zip first.)
+pub fn saved_whole(app: &App, dep: &Deployment) -> bool {
+    app.is_extra(dep) && dep.kind != Kind::Apk
+}
+
+/// Downloads (unless already staged) and verifies a build for the
+/// deployment `slot` names, and with `unpack` looks inside.
 pub fn stage(
     forge: &dyn Forge,
     slot: &str,
     remote: &Remote,
+    unpack: bool,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> anyhow::Result<Staged> {
@@ -352,7 +392,7 @@ pub fn stage(
     let ftype = archive::sniff(&file);
     let mut unpacked = None;
     let mut contents = Contents::default();
-    if ftype.is_archive() {
+    if unpack && ftype.is_archive() {
         let x = dir.join("unpacked");
         let _ = std::fs::remove_dir_all(&x);
         archive::extract_nested(&file, &x)
@@ -494,6 +534,16 @@ pub fn build(
     };
 
     match dep.kind {
+        _ if saved_whole(app, dep) => {
+            let dest = package_dest(ctx, app, staged)?;
+            let existing = ctx.existing(&dest, dep);
+            actions.push(Action::Save {
+                src: staged.file.clone(),
+                dest: dest.clone(),
+                existing,
+            });
+            new_files.push(dest);
+        }
         Kind::AppImage | Kind::Apk => {
             let is_appimage = dep.kind == Kind::AppImage;
             let target_dir = ctx.dirs.path(if is_appimage { "appimage" } else { "apk" })?;
@@ -633,7 +683,14 @@ pub fn build(
                         )));
                     }
                 } else {
-                    let p = match choose(&c.executables, &dep.inner) {
+                    let choice = match choose(&c.executables, &dep.inner) {
+                        Choice::Pick(options) => match detect::top_executable(&c.executables) {
+                            Some(p) => Choice::One(p),
+                            None => Choice::Pick(options),
+                        },
+                        other => other,
+                    };
+                    let p = match choice {
                         Choice::One(p) => p,
                         Choice::Pick(options) => {
                             return pick(
@@ -647,7 +704,27 @@ pub fn build(
                         Choice::None => bail!("no executable inside {}", remote.file_name),
                     };
                     let dest = bin.join(exe_name(file_name(p)));
-                    install(&mut actions, &mut new_files, root.join(p), dest.clone(), false, true);
+                    let bundle = if yoink { None } else { detect::bundle(root, c, p) };
+                    if let Some(base) = &bundle {
+                        // It needs what came with it: the folder stays
+                        // whole, and the bin folder gets a link. (In a folder
+                        // of Yoink's: lib/ has other programs' folders.)
+                        let home = ctx.dirs.path("lib")?.join("yoink").join(file_name(&dest));
+                        let src = if base.as_os_str().is_empty() { root.to_path_buf() } else { root.join(base) };
+                        install(&mut actions, &mut new_files, src, home.clone(), true, true);
+                        let existing = ctx.existing(&dest, dep);
+                        actions.push(Action::Link {
+                            target: home.join(p.strip_prefix(base).unwrap_or(p)),
+                            dest: dest.clone(),
+                            existing,
+                        });
+                        new_files.push(dest.clone());
+                        actions.push(Action::Note(
+                            "it comes with libraries or data of its own, so its folder is kept together".into(),
+                        ));
+                    } else {
+                        install(&mut actions, &mut new_files, root.join(p), dest.clone(), false, true);
+                    }
                     if yoink {
                         yoink_notes(&dest, &mut actions);
                         shipped_icon = std::fs::read(root.join(p).with_file_name(YOINK_ICON_FILE))
@@ -657,7 +734,7 @@ pub fn build(
                     }
                     main_exe = Some(dest);
                     let others = c.executables.len() + c.shared_libs.len() - 1;
-                    if others > 0 {
+                    if others > 0 && bundle.is_none() {
                         actions.push(Action::Note(format!(
                             "{others} other file{} in the package stay{} in the kept package",
                             if others == 1 { "" } else { "s" },
@@ -886,6 +963,16 @@ fn yoink_notes(dest: &Path, actions: &mut Vec<Action>) {
     }
 }
 
+/// Where a package goes in the packages folder.
+fn package_dest(ctx: &PlanContext, app: &App, staged: &Staged) -> anyhow::Result<PathBuf> {
+    let mut dest = ctx.dirs.path("package")?;
+    if ctx.dirs.app_subdirs {
+        dest.push(app.slug());
+    }
+    dest.push(file_name(&staged.file));
+    Ok(dest)
+}
+
 fn keep_package(
     ctx: &PlanContext,
     app: &App,
@@ -894,11 +981,7 @@ fn keep_package(
     actions: &mut Vec<Action>,
     new_files: &mut Vec<PathBuf>,
 ) -> anyhow::Result<()> {
-    let mut dest = ctx.dirs.path("package")?;
-    if ctx.dirs.app_subdirs {
-        dest.push(app.slug());
-    }
-    dest.push(file_name(&staged.file));
+    let dest = package_dest(ctx, app, staged)?;
     let existing = ctx.existing(&dest, dep);
     actions.push(Action::KeepPackage {
         src: staged.file.clone(),
@@ -1142,6 +1225,14 @@ pub fn apply(task: &Task, stop_dirs: &[PathBuf]) -> (Vec<PathBuf>, anyhow::Resul
                         .with_context(|| format!("copying to {}", tilde(dest)))?;
                     placed.push(dest.clone());
                 }
+                Action::Link { target, dest, .. } => {
+                    place_link(target, dest).with_context(|| format!("linking {}", tilde(dest)))?;
+                    placed.push(dest.clone());
+                }
+                Action::Save { src, dest, .. } => {
+                    place(src, dest, false, false).with_context(|| format!("saving to {}", tilde(dest)))?;
+                    placed.push(dest.clone());
+                }
                 Action::KeepPackage { src, dest, .. } => {
                     place(src, dest, false, false)
                         .with_context(|| format!("keeping the package at {}", tilde(dest)))?;
@@ -1188,6 +1279,20 @@ fn place(src: &Path, dest: &Path, dir: bool, exec: bool) -> anyhow::Result<()> {
     result
 }
 
+/// A symbolic link at `dest`, in place of a file or link there.
+fn place_link(target: &Path, dest: &Path) -> anyhow::Result<()> {
+    let parent = dest.parent().ok_or_else(|| anyhow!("no parent folder"))?;
+    std::fs::create_dir_all(parent)?;
+    let tmp = parent.join(format!(".{}.yoink-new", file_name(dest)));
+    let _ = remove_any(&tmp);
+    std::os::unix::fs::symlink(target, &tmp)?;
+    if let Err(e) = std::fs::rename(&tmp, dest) {
+        let _ = remove_any(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 fn place_through(src: &Path, dest: &Path, tmp: &Path, dir: bool, exec: bool) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let meta = std::fs::symlink_metadata(src)?;
@@ -1196,6 +1301,13 @@ fn place_through(src: &Path, dest: &Path, tmp: &Path, dir: bool, exec: bool) -> 
         std::os::unix::fs::symlink(target, tmp)?;
     } else if dir || meta.is_dir() {
         copy_dir(src, tmp)?;
+        if exec {
+            // An app's own folder: zips lose the executable bit.
+            for f in walk_files(tmp)?.iter().filter(|f| detect::is_executable_file(f)) {
+                let mode = std::fs::metadata(f)?.permissions().mode() & 0o777;
+                std::fs::set_permissions(f, std::fs::Permissions::from_mode(mode | 0o755))?;
+            }
+        }
     } else {
         std::fs::copy(src, tmp)?;
         let mode = meta.permissions().mode() & 0o777;
